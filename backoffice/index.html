@@ -436,7 +436,8 @@ async function createMonthlySubscriber(){if(!['admin','manager'].includes(curren
 async function deactivateMonthlySubscriber(id){if(currentProfile?.role!=='admin')return alert('Solo administradores pueden dar de baja abonados.');const x=monthlySubscribers.find(s=>s.id===id);if(!x)return;if(!confirm('¿Dar de baja el abono de '+x.customer_name+' · '+x.plate+'?\n\nEl histórico se conservará.'))return;const r=await db.rpc('deactivate_monthly_subscriber',{p_subscriber_id:id});if(r.error)return alert('No se pudo dar de baja: '+r.error.message);await loadMonthlySubscribers();await loadSpots();alert('Cliente dado de baja correctamente.'+(x.parking_spot_id?' Su plaza queda libre si no tiene otros abonados activos.':' Su plaza aún no tiene un vínculo verificado.'))}
 function reservationRowsQuery(){return db.from('reservation_backoffice').select('*').order('exit_at',{ascending:true}).order('id',{ascending:true})}
 function normalizeReservationRows(rows){return rows.map(x=>({...x,vehicle_types:{code:x.vehicle_type_code,name:x.vehicle_type_name}}))}
-async function loadReservations(){const r=await reservationRowsQuery();if(r.error){console.error(r.error);return}reservations=normalizeReservationRows(r.data||[]);await loadIssuedParkingInvoices();renderReservations()}
+let reservationLoadSerial=0;
+async function loadReservations(){const serial=++reservationLoadSerial,rows=[],pageSize=500;for(let offset=0;;offset+=pageSize){const r=await reservationRowsQuery().range(offset,offset+pageSize-1);if(serial!==reservationLoadSerial)return;if(r.error){console.error(r.error);const el=document.getElementById('reservationsBody');if(el)el.textContent='No se pudieron cargar las reservas: '+r.error.message;throw r.error}const page=r.data||[];rows.push(...page);if(page.length<pageSize)break}if(serial!==reservationLoadSerial)return;reservations=normalizeReservationRows(rows);renderReservations();await loadIssuedParkingInvoices()}
 function renderReservations(){const el=document.getElementById('reservationsBody');if(!el)return;const q=(document.getElementById('searchRes')?.value||'').toLowerCase(),now=Date.now();const rows=reservations.filter(r=>!r.last_movement_at&&new Date(r.exit_at).getTime()>now&&!['cancelled','expired','completed'].includes(r.status)).filter(r=>!q||[r.reference,r.customer_name,r.plate,r.vehicle_make_model].some(x=>String(x||'').toLowerCase().includes(q)));el.innerHTML='<div class="muted" style="margin-bottom:10px">Solo reservas pendientes de su primera entrada. Cuando el vehículo entra, pasa al Planning diario y a Vehículos dentro/fuera.</div>'+reservationTable(rows,true)}
 function activeBlockForSpot(spotId){const now=Date.now();return capacityBlocks.find(b=>b.spot_id===spotId&&b.active&&new Date(b.starts_at).getTime()<=now&&new Date(b.ends_at).getTime()>now)}
 function reservedOutsideSpotIds(){const now=Date.now();return new Set(reservations.filter(r=>r.vehicle_presence==='FUERA'&&r.last_movement_at&&r.assigned_spot_id&&new Date(r.exit_at).getTime()>now).map(r=>r.assigned_spot_id))}
@@ -707,7 +708,7 @@ db.auth.onAuthStateChange((_event,session)=>{currentSession=session;if(session&&
 <script src="bank-invoice-mail.js?v=subscriber-method-20261017"></script>
 
 <script src="authorized-plates.js?v=entry-warning-20261026"></script>
-<script src="hotel-payments.js?v=void-pending-hotel-batches-20261130"></script>
+<script src="hotel-payments.js?v=void-hotel-batches-20261130"></script>
 <script src="stay-completion.js?v=stay-list-report-20261124"></script>
 <script src="staff-users.js?v=access-20261017-users-20261016"></script>
 <script src="rotation-spots.js?v=shared-entry-reprint-20261126"></script>
