@@ -58,7 +58,7 @@ function stayTickets(){
  const privileged=['admin','manager'].includes(currentProfile?.role),range=rotationCurrentMonth(),today=range.today;
  historyTitle.textContent='Tickets emitidos · Estancias';
  if(!document.getElementById('stayTicketReportStyles')){const style=document.createElement('style');style.id='stayTicketReportStyles';style.textContent='.stayTicketReportList{display:grid;gap:10px}.stayTicketReportCard{border:1px solid #dce4ec;border-radius:10px;padding:12px;background:#fff}.stayTicketReportSummary{display:grid;grid-template-columns:minmax(150px,1fr) minmax(180px,1fr) auto;gap:12px;align-items:center}.stayTicketAmount{text-align:right;font-weight:700}.stayTicketPayments{display:grid;gap:6px;margin-top:8px}.stayTicketPaymentRow{display:flex;justify-content:space-between;gap:12px;align-items:center;border-top:1px solid #edf0f3;padding:8px 0}.stayTicketPaymentRow .actions{display:flex;flex-wrap:wrap;gap:6px}@media(max-width:700px){.stayTicketReportSummary{grid-template-columns:1fr 1fr}.stayTicketAmount{text-align:left}.stayTicketPaymentRow{align-items:flex-start;flex-direction:column}}';document.head.appendChild(style)}
- historyBody.innerHTML='<div class="panel"><div class="grid2"><div class="field"><label for="stayTicketDateFrom">Desde</label><input type="date" id="stayTicketDateFrom" value="'+today+'" '+(privileged?'':'min="'+range.first+'" max="'+range.last+'"')+'></div><div class="field"><label for="stayTicketDateTo">Hasta</label><input type="date" id="stayTicketDateTo" value="'+today+'" '+(privileged?'':'min="'+range.first+'" max="'+range.last+'"')+'></div></div><div class="field"><label for="stayTicketSearch">Buscar por número de referencia o matrícula</label><input type="search" id="stayTicketSearch" autocomplete="off" placeholder="Referencia o matrícula" oninput="renderStayTicketReport()"></div><button class="mini blue" type="button" onclick="loadStayTicketReport()">Buscar tickets</button><div id="stayTicketReportResults"></div></div>';
+ historyBody.innerHTML='<div class="panel"><div class="grid2"><div class="field"><label for="stayTicketDateFrom">Desde</label><input type="date" id="stayTicketDateFrom" value="'+today+'"></div><div class="field"><label for="stayTicketDateTo">Hasta</label><input type="date" id="stayTicketDateTo" value="'+today+'"></div></div><div class="field"><label for="stayTicketSearch">Buscar por número de referencia o matrícula</label><input type="search" id="stayTicketSearch" autocomplete="off" placeholder="Referencia o matrícula" oninput="renderStayTicketReport()"></div><button class="mini blue" type="button" onclick="loadStayTicketReport()">Buscar tickets</button><div id="stayTicketReportResults"></div></div>';
  historyModal.classList.remove('hidden');
  loadStayTicketReport();
 }
@@ -83,12 +83,12 @@ async function loadStayTicketReport(){
  if(!fromField||!toField||!el)return;
  const from=fromField.value||range.today,to=toField.value||range.today;
  if(from>to)return alert('Fechas no válidas');
- if(!privileged&&(from<range.first||to>range.last))return alert('Puedes consultar tickets únicamente del mes vigente.');
+
  el.textContent='Consultando estancias finalizadas…';
  try{
-  const result=await db.from('reservations').select('id,reference,plate,customer_name,customer_email,customer_phone,vehicle_make_model,amount_eur,finished_at,updated_at,status').eq('status','completed').order('finished_at',{ascending:false,nullsFirst:false}).limit(5000);
-  if(result.error)throw result.error;
-  stayTicketReportRows=(result.data||[]).filter(x=>{const date=stayTicketLocalDate(x.finished_at||x.updated_at);return date&&date>=from&&date<=to&&(privileged||rotationCurrentMonthContains(x.finished_at||x.updated_at))});
+  const rows=[];const next=new Date(to+'T12:00:00Z');next.setUTCDate(next.getUTCDate()+1);const upper=next.toISOString().slice(0,10);const lower=from+'T00:00:00+02:00',end=upper+'T00:00:00+01:00';
+  for(let offset=0;;offset+=500){const result=await db.from('reservations').select('id,reference,plate,customer_name,customer_email,customer_phone,vehicle_make_model,amount_eur,finished_at,updated_at,status').eq('status','completed').or('and(finished_at.gte.'+lower+',finished_at.lt.'+end+'),and(finished_at.is.null,updated_at.gte.'+lower+',updated_at.lt.'+end+')').order('finished_at',{ascending:false,nullsFirst:false}).order('id').range(offset,offset+499);if(result.error)throw result.error;rows.push(...(result.data||[]));if((result.data||[]).length<500)break;}
+  stayTicketReportRows=rows.filter(x=>{const date=stayTicketLocalDate(x.finished_at||x.updated_at);return date&&date>=from&&date<=to});
   renderStayTicketReport();
  }catch(e){el.textContent='No se pudieron cargar las estancias finalizadas: '+e.message}
 }
