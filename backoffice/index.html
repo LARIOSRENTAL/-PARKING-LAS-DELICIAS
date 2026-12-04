@@ -471,9 +471,9 @@ function voucherDate(v){if(!v)return '—';return new Date(v).toLocaleString('es
 const PARKING_VOUCHER_RECORD_CSS='.record{min-height:70mm;height:auto;border-bottom:2px dashed #000;padding:0 0 2mm}.record table{width:100%;table-layout:fixed;border-collapse:separate;border-spacing:0 .7mm;font-size:14px;line-height:1.1}.record th,.record td{height:5.5mm;border:1px solid #111;padding:.5mm 1mm;text-align:center;overflow-wrap:anywhere;font-weight:normal}.record td{font-weight:600}.record th{width:29mm;border-right:0}.signature{height:10mm;text-align:right;font-size:14px;padding:1mm 1mm 0}';
 function buildVoucherHtml(r,spotCode,actualEntry,audit){
  const control=esc(stayControlNumber(r));
- const vehicle=esc((r.vehicle_make_model||'').toUpperCase()),plate=esc((r.plate||'').toUpperCase()),type=esc(voucherVehicleType(r)),spot=esc(spotCode||'—'),entry=esc(voucherDate(actualEntry)),until=esc(voucherDate(r.exit_at)),amount=esc(money(r.amount_eur)),days=esc(r.duration_days??'—');
+ const vehicle=esc((r.vehicle_make_model||'').toUpperCase()),plate=esc((r.plate||'').toUpperCase()),type=esc(r.source==='web'&&!['hotel_voucher','hotel_voucher_old'].includes(r.payment_method)?'RESERVA WEB':voucherVehicleType(r)),spot=esc(spotCode||'—'),entry=esc(voucherDate(actualEntry)),until=esc(voucherDate(r.exit_at)),amount=esc(money(r.amount_eur)),days=esc(r.duration_days??'—');
  const auditComment=audit?`<!-- CONTROL INTERNO: Realizado por ${esc(audit.employee_name||'')} · Turno ${esc(audit.shift_code||audit.shift_number||'')} · ${esc(audit.shift_date||'')} -->`:'';
- const fields=[['Nº Control',control],['Marca',vehicle],['Matrícula',plate],['Aparcamiento',spot],['Tipo vehículo',type],['Días',days],['Fecha entrada',entry],['Fecha salida',until],['Precio',amount]];
+ const fields=[['Nº Control',control],['Marca',vehicle],['Matrícula',plate],['Aparcamiento',spot],[r.source==='web'&&!['hotel_voucher','hotel_voucher_old'].includes(r.payment_method)?'Tipo':'Tipo vehículo',type],['Días',days],['Fecha entrada',entry],['Fecha salida',until],['Precio',amount]];
  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bono ${control}</title><style>
  @page{size:100mm 210mm;margin:0}*{box-sizing:border-box}html,body{margin:0;padding:0;width:100mm;background:#fff;color:#111;font-family:Arial,Helvetica,sans-serif}
  .ticket{width:90mm;height:210mm;margin:0 auto;padding:5mm 0;break-inside:avoid;page-break-inside:avoid}
@@ -723,7 +723,7 @@ db.auth.onAuthStateChange((_event,session)=>{currentSession=session;if(session&&
 <script src="cashbook-payment-correction.js?v=ticket-plate-20261110"></script>
 <script src="subscriber-deadlines.js?v=october-practice-20261020-20261019a"></script>
 <script src="billing-exports.js?v=invoice-columns-20261106"></script>
-<script src="admin-print-preview.js?v=manager-cash-a4-portrait-20261201"></script><datalist id="subscriberSpotChoices"></datalist>
+<script src="admin-print-preview.js?v=faithful-pdf-20261204"></script><datalist id="subscriberSpotChoices"></datalist>
 <script src="stay-workflow.js?v=contact-edit-20261204"></script>
 <script src="hotel-voucher-print-format.js?v=stay-list-report-20261124"></script>
 <script src="subscriber-plates.js?v=complete-20261026"></script>
