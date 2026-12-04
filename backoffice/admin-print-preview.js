@@ -27,61 +27,43 @@ async function adminDocumentPdf(job){
  if(job.pdfPromise)return job.pdfPromise;
  job.pdfPromise=(async()=>{
   adminPdfStep('PDF: cargando generador…');
-  await adminPdfDeadline(loadParkingPdfLibraries(),12000,'bibliotecas');
-  if(!window.jspdf?.jsPDF)throw Error('Generador PDF no disponible.');
-  const parsed=new DOMParser().parseFromString(job.html,'text/html');
-  parsed.querySelectorAll('script,style,head,noscript,iframe').forEach(el=>el.remove());
-  const pdf=new window.jspdf.jsPDF({compress:true,unit:'mm',format:[job.spec.width,job.spec.height],orientation:job.spec.width>job.spec.height?'landscape':'portrait'});
-  const margin=Math.max(7,job.spec.margin||0),width=job.spec.width-2*margin;
-  const rows=[];
-  const seen=new Set();
-  function add(text,bold=false){
-   text=String(text||'').replace(/\\s+/g,' ').trim();
-   if(text)rows.push({text,bold});
-  }
-  // Extract semantic blocks directly from HTML; does not use Safari layout,
-  // canvases, ranges, or hidden frames.
-  const root=parsed.body;
-  function walk(el){
-   if(!el||el.nodeType!==1)return;
-   const tag=el.tagName.toLowerCase();
-   if(['script','style','svg','img','button','input'].includes(tag))return;
-   if(tag==='tr'){
-    const cells=Array.from(el.children).filter(c=>/^(TD|TH)$/.test(c.tagName));
-    const values=cells.map(c=>c.textContent.replace(/\\s+/g,' ').trim()).filter(Boolean);
-    if(values.length)add(values.join('     '),cells.some(c=>c.tagName==='TH'));
-    return;
+  await adminPdfDeadline(loadAdminPreviewLibrary(),20000,'bibliotecas');
+  if(!window.jspdf?.jsPDF||!window.html2canvas)throw Error('Generador PDF no disponible.');
+  // Render the same styled document, including images, instead of extracting text.
+  const frame=document.createElement('iframe');
+  frame.setAttribute('sandbox','allow-same-origin');
+  frame.style.cssText='position:fixed;left:-12000px;top:0;border:0;width:'+job.spec.contentWidth+'mm;height:'+job.spec.contentHeight+'mm;pointer-events:none';
+  document.body.appendChild(frame);
+  let pdf;
+  try{
+   await adminPdfDeadline(new Promise((resolve,reject)=>{frame.onload=resolve;frame.onerror=reject;frame.srcdoc=job.html}),15000,'documento');
+   const doc=frame.contentDocument;
+   if(!doc?.body)throw Error('No se pudo abrir el documento.');
+   prepareAdminPreviewDocument(frame,{spec:job.spec});
+   if(doc.fonts?.ready)await adminPdfDeadline(doc.fonts.ready,10000,'fuentes');
+   await adminPdfDeadline(Promise.all(Array.from(doc.images).map(img=>img.decode?img.decode():img.complete?Promise.resolve():new Promise((resolve,reject)=>{img.onload=resolve;img.onerror=reject}))),15000,'imágenes');
+   adminPdfStep('PDF: reproduciendo diseño…');
+   const pxWidth=Math.ceil(job.spec.contentWidth*96/25.4);
+   const pxHeight=Math.max(Math.ceil(job.spec.contentHeight*96/25.4),doc.body.scrollHeight);
+   frame.style.height=pxHeight+'px';
+   const canvas=await adminPdfDeadline(window.html2canvas(doc.body,{scale:3,backgroundColor:'#ffffff',useCORS:true,allowTaint:false,logging:false,width:pxWidth,height:pxHeight,windowWidth:pxWidth,windowHeight:pxHeight,scrollX:0,scrollY:0}),30000,'renderizado');
+   if(!canvas.width||!canvas.height)throw Error('El documento no se pudo renderizar.');
+   const orientation=job.spec.width>job.spec.height?'landscape':'portrait';
+   pdf=new window.jspdf.jsPDF({compress:true,unit:'mm',format:[job.spec.width,job.spec.height],orientation});
+   const pagePixels=Math.max(1,Math.floor(canvas.width*job.spec.contentHeight/job.spec.contentWidth));
+   // Avoid a trailing blank page caused by CSS pixel rounding.
+   const total=canvas.height<=pagePixels+4?canvas.height:pagePixels;
+   for(let copy=0;copy<job.copies;copy++){
+    for(let y=0;y<canvas.height;y+=total){
+     if(copy||y)pdf.addPage([job.spec.width,job.spec.height],orientation);
+     const slice=document.createElement('canvas');slice.width=canvas.width;slice.height=Math.min(total,canvas.height-y);
+     const ctx=slice.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,slice.width,slice.height);ctx.drawImage(canvas,0,y,slice.width,slice.height,0,0,slice.width,slice.height);
+     pdf.addImage(slice.toDataURL('image/png'),'PNG',job.spec.margin,job.spec.margin,job.spec.contentWidth,Math.min(job.spec.contentHeight,slice.height*job.spec.contentWidth/slice.width),undefined,'FAST');
+     slice.width=0;slice.height=0;
+    }
    }
-   if(['h1','h2','h3','h4','p','li','dt','dd'].includes(tag)){
-    add(el.textContent,/^h[1-4]$/.test(tag));return;
-   }
-   const kids=Array.from(el.children).filter(c=>!['STYLE','SCRIPT','NOSCRIPT'].includes(c.tagName));
-   if(!kids.length){if(!el.closest('table'))add(el.textContent);return}
-   for(const child of kids)walk(child);
-  }
-  walk(root);
-  if(!rows.length){
-   const fallback=root.textContent.replace(/\\s+/g,' ').trim();
-   if(fallback)add(fallback);
-  }
-  if(!rows.length)throw Error('El HTML de origen no contiene texto para el PDF.');
-  adminPdfStep('PDF: componiendo documento…');
-  const lineHeight=5.4,top=Math.max(11,margin),bottom=job.spec.height-margin;
-  const startCopy=()=>{let y=top;return function(row){
-   pdf.setFont('helvetica',row.bold?'bold':'normal');
-   pdf.setFontSize(row.bold?11:9);
-   const wrapped=pdf.splitTextToSize(row.text,width);
-   for(const line of wrapped){
-    if(y+lineHeight>bottom){pdf.addPage([job.spec.width,job.spec.height],job.spec.width>job.spec.height?'landscape':'portrait');y=top}
-    pdf.text(line,margin,y);y+=lineHeight;
-   }
-   y+=row.bold?2:0;
-  }};
-  for(let copy=0;copy<job.copies;copy++){
-   if(copy)pdf.addPage([job.spec.width,job.spec.height],job.spec.width>job.spec.height?'landscape':'portrait');
-   const write=startCopy();
-   for(const row of rows)write(row);
-  }
+   canvas.width=0;canvas.height=0;
+  }finally{frame.remove();}
   if(!adminPrintAllowed()||job.owner!==currentSession?.user?.id)throw Error('Sesión finalizada');
   job.pdfUrl=URL.createObjectURL(pdf.output('blob'));
   return job.pdfUrl;
