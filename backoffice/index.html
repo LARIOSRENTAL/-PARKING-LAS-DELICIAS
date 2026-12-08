@@ -249,15 +249,15 @@ function rotationOccupiedSpotsByZone(rows,parkingSpots){
  return zones;
 }
 async function rotationOccupancy(){
- const r=await db.from('rotation_sessions').select('ticket_number,plate,client_text,entry_at,leaves_keys,key_number,spot_code,rotation_tariffs(name)').eq('status','inside').eq('billing_only',false).order('entry_at',{ascending:true});
+ const r=await db.from('rotation_sessions').select('ticket_number,plate,client_text,entry_at,leaves_keys,key_number,spot_code,billing_only,rotation_tariffs(name)').eq('status','inside').order('entry_at',{ascending:true});
  if(r.error)return alert(r.error.message);
  rotationOccupancyRows=r.data||[];historyTitle.textContent='Vehículos dentro · Rotación ('+rotationOccupancyRows.length+')';
- const zoneCounts=rotationOccupiedSpotsByZone(rotationOccupancyRows,spots);
+ const zoneCounts=rotationOccupiedSpotsByZone(rotationOccupancyRows.filter(row=>!row.billing_only),spots);
  const breakdown=[...zoneCounts].map(([zone,count])=>'<span class="tag">'+esc(zone)+' · '+count+'</span>').join(' ');
  historyBody.innerHTML='<div class="toolbar"><strong>Plazas ocupadas por rotación</strong><div class="actions">'+breakdown+'</div></div><div class="field"><label for="rotationOccupancySearch">Buscar matrícula o nº de ticket</label><input id="rotationOccupancySearch" type="search" autocomplete="off" oninput="renderRotationOccupancy()"></div><div id="rotationOccupancyResults"></div>';
  renderRotationOccupancy();historyModal.classList.remove('hidden');document.getElementById('rotationOccupancySearch').focus();
 }
-function renderRotationOccupancy(){const q=normalizeRotationPlate(document.getElementById('rotationOccupancySearch').value);document.getElementById('rotationOccupancyResults').innerHTML=rotationOccupancyRows.filter(x=>!q||normalizeRotationPlate(x.plate).includes(q)||String(x.ticket_number).includes(q)).map(x=>'<div class="eventRow"><div class="eventType in">#'+x.ticket_number+'</div><div><b>'+esc(x.plate)+' · '+esc(x.rotation_tariffs?.name||'')+'</b><br><small>Entrada '+fmt(x.entry_at)+(x.spot_code?' · Plaza '+esc(x.spot_code):'')+(x.leaves_keys?' · Deja llaves':' · Sin llaves')+'</small><br>'+esc(x.client_text||'')+' <button class="mini blue" onclick="selectRotationFromList(this)" data-plate="'+esc(x.plate)+'">Ver salida / reimprimir entrada</button></div></div>').join('')||'<div class="muted">No hay vehículos que coincidan.</div>'}
+function renderRotationOccupancy(){const q=normalizeRotationPlate(document.getElementById('rotationOccupancySearch').value);document.getElementById('rotationOccupancyResults').innerHTML=rotationOccupancyRows.filter(x=>!q||normalizeRotationPlate(x.plate).includes(q)||String(x.ticket_number).includes(q)).map(x=>'<div class="eventRow"><div class="eventType in">#'+x.ticket_number+'</div><div><b>'+esc(x.plate)+' · '+esc(x.rotation_tariffs?.name||'')+'</b><br><small>'+(x.billing_only?'Pendiente de cobro · Exceso desde ':'Entrada ')+fmt(x.entry_at)+(x.spot_code?' · Plaza '+esc(x.spot_code):'')+(x.billing_only?'':x.leaves_keys?' · Deja llaves':' · Sin llaves')+'</small><br>'+esc(x.client_text||'')+' <button class="mini blue" onclick="selectRotationFromList(this)" data-plate="'+esc(x.plate)+'">Ver salida / reimprimir entrada</button></div></div>').join('')||'<div class="muted">No hay vehículos que coincidan.</div>'}
 async function selectRotationFromList(btn){historyModal.classList.add('hidden');await scanRotationPlate(btn.dataset.plate)}
 
 let rotationReportRows=[];
