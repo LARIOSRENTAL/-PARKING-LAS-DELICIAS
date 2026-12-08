@@ -18,12 +18,64 @@ checkOut=async function(sessionId,reservationId){
   if(r.error)throw r.error;await refreshAll();
  }catch(e){alert('No se pudo marcar la salida: '+e.message)}finally{if(button)button.disabled=false}
 };
-async function openStayExcessCheckout(plate){
+let pendingStayExcessLoad=0;
+const initRotationBeforePendingExcess=initRotation;
+initRotation=function(){
+ const result=initRotationBeforePendingExcess.apply(this,arguments);
+ void loadPendingStayExcess();
+ return result;
+};
+async function loadPendingStayExcess(){
+ const section=opsEl('rotation');
+ if(!section)return;
+ let panel=opsEl('pendingStayExcess');
+ if(!panel){
+  panel=document.createElement('div');
+  panel.id='pendingStayExcess';
+  panel.className='panel';
+  panel.hidden=true;
+  section.prepend(panel);
+  panel.addEventListener('click',async event=>{
+   const button=event.target.closest('button');
+   if(!button||button.disabled)return;
+   if(button.dataset.refreshPending!==undefined){await loadPendingStayExcess();return}
+   button.disabled=true;
+   try{await openStayExcessCheckout(button.dataset.plate,button.dataset.ticket)}
+   catch(error){alert(error.message);await loadPendingStayExcess()}
+   finally{button.disabled=false}
+  });
+ }
+ const version=++pendingStayExcessLoad,rows=[],pageSize=500;
+ try{
+  for(let offset=0;;offset+=pageSize){
+   const {data,error}=await db.from('rotation_sessions').select('ticket_number,plate,entry_at')
+    .eq('status','inside').eq('billing_only',true).order('ticket_number').range(offset,offset+pageSize-1);
+   if(version!==pendingStayExcessLoad)return;
+   if(error)throw error;
+   rows.push(...data);
+   if(data.length<pageSize)break;
+  }
+  panel.hidden=!rows.length;
+  panel.innerHTML=rows.length?'<div class="toolbar"><strong>Excesos de estancia pendientes de cobro ('+rows.length+')</strong>'
+    +'<button type="button" class="mini" data-refresh-pending>Actualizar</button></div>'
+    +rows.map(row=>'<div class="eventRow"><div class="eventType">#'+esc(row.ticket_number)+'</div><div><b>'+esc(row.plate)
+    +'</b> · Exceso desde '+fmt(row.entry_at)+' <button type="button" class="mini blue" data-plate="'+esc(row.plate)
+    +'" data-ticket="'+esc(row.ticket_number)+'">Abrir cobro</button></div></div>').join(''):'';
+ }catch(error){
+  if(version!==pendingStayExcessLoad)return;
+  panel.hidden=false;
+  panel.innerHTML='<div class="toolbar"><span>No se pudieron consultar los excesos pendientes. '+esc(error.message)
+    +'</span><button type="button" class="mini" data-refresh-pending>Reintentar</button></div>';
+ }
+}
+
+async function openStayExcessCheckout(plate,expectedTicket){
  closeStayRotationModal();
  showArea('rotation');
  opsEl('rotPlate').value=plate;
  const found=await rotationLookupPlate(false);
- if(!found?.billing_only)throw Error('No se pudo recuperar el ticket de exceso pendiente');
+ if(!found?.billing_only||(expectedTicket!=null&&String(found.ticket_number)!==String(expectedTicket)))
+  throw Error('El ticket de exceso seleccionado ya no está disponible para cobrar');
  await rotationCheckOut();
  if(!rotationCheckoutIsOpen()||rotationCheckoutSession()?.id!==found.id)throw Error('No se pudo abrir la ventana de cobro');
 }
