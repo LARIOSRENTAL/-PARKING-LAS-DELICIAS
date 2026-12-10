@@ -296,7 +296,7 @@ document.addEventListener('click',function(ev){
   const code=btn.getAttribute('onclick')||'';
   if(operationalActions.some(fn=>code.includes(fn+'('))){ev.preventDefault();ev.stopImmediatePropagation();alert('Acceso libre de gerente: modo de consulta. Para realizar operaciones debes entrar en turno.')}} ,true);
 function configureManualDatePolicy(){const el=document.getElementById('manualDatePolicy');const input=document.getElementById('mEntry');if(!el||!input)return;input.removeAttribute('min');el.textContent='Admite fechas pasadas, actuales o futuras.'}
-function ensurePlanningRefresh(){if(planningRefreshTimer)return;planningRefreshTimer=setInterval(async()=>{const active=document.querySelector('.mainNav button.active')?.dataset.area;if(active==='spots'){await loadReservations();await loadInside();await loadSpots()}},60000)}
+function ensurePlanningRefresh(){if(planningRefreshTimer)return;planningRefreshTimer=setInterval(async()=>{const active=document.querySelector('.mainNav button.active')?.dataset.area;if(active==='spots'){await Promise.all([loadReservations({includeInvoices:false}),loadInside()]);await loadSpots()}},60000)}
 async function refreshAll(){ensurePlanningRefresh();const active=document.querySelector('.mainNav button.active')?.dataset.area;await Promise.all([loadReservations(),loadInside()]);if(active==='stays'){if(currentStayTab==='outside'||currentStayTab==='totalStays')await loadOutside();if(currentStayTab==='dashboard')await loadDashboard();if(currentStayTab==='totalStays')renderTotalStays()}if(active==='spots')await loadSpots();if(active==='rotation')await initRotation();}
 let currentStayTab='dashboard';
 const PARKING_NAV_AREAS=['rotation','stays','subscribers','spots','cashbook','withdrawals','blacklist','rates','users','myUser','billing'];
@@ -442,7 +442,50 @@ async function deactivateMonthlySubscriber(id){if(currentProfile?.role!=='admin'
 function reservationRowsQuery(){return db.from('reservation_backoffice').select('*').order('exit_at',{ascending:true}).order('id',{ascending:true})}
 function normalizeReservationRows(rows){return rows.map(x=>({...x,vehicle_types:{code:x.vehicle_type_code,name:x.vehicle_type_name}}))}
 let reservationLoadSerial=0;
-async function loadReservations(){const serial=++reservationLoadSerial,rows=[],pageSize=500;for(let offset=0;;offset+=pageSize){const r=await reservationRowsQuery().range(offset,offset+pageSize-1);if(serial!==reservationLoadSerial)return;if(r.error){console.error(r.error);const el=document.getElementById('reservationsBody');if(el)el.textContent='No se pudieron cargar las reservas: '+r.error.message;throw r.error}const page=r.data||[];rows.push(...page);if(page.length<pageSize)break}if(serial!==reservationLoadSerial)return;reservations=normalizeReservationRows(rows);renderReservations();await loadIssuedParkingInvoices()}
+let reservationUpdatesDuringLoad=null;
+async function loadReservations({includeInvoices=true}={}){
+ const serial=++reservationLoadSerial,updates=new Map(),rows=[],pageSize=500;
+ reservationUpdatesDuringLoad=updates;
+ try{
+  for(let offset=0;;offset+=pageSize){
+   const result=await reservationRowsQuery().range(offset,offset+pageSize-1);
+   if(serial!==reservationLoadSerial)return;
+   if(result.error){
+    const target=document.getElementById('reservationsBody');
+    if(target)target.textContent='No se pudieron cargar las reservas: '+result.error.message;
+    throw result.error;
+   }
+   const page=result.data||[];
+   rows.push(...page);
+   if(page.length<pageSize)break;
+  }
+  reservations=normalizeReservationRows(rows).map(row=>updates.get(row.id)||row);
+  if(includeInvoices){
+   renderReservations();
+   await loadIssuedParkingInvoices();
+  }
+ }finally{
+  if(reservationUpdatesDuringLoad===updates)reservationUpdatesDuringLoad=null;
+ }
+}
+async function refreshFinishedOutsideStay(id){
+ const result=await reservationRowsQuery().eq('id',id).single();
+ if(result.error)throw result.error;
+ const [updated]=normalizeReservationRows([result.data]);
+ reservationUpdatesDuringLoad?.set(id,updated);
+ reservations=reservations.map(row=>row.id===id?updated:row);
+ if(updated.finished_at||updated.vehicle_presence==='FUERA'){
+  insideSessions=insideSessions.filter(session=>session.reservation_id!==id);
+ }
+ const area=document.querySelector('.mainNav button.active')?.dataset.area;
+ if(area==='spots')await loadSpots();
+ if(area!=='stays')return;
+ if(currentStayTab==='outside')await loadOutside();
+ if(currentStayTab==='totalStays')renderTotalStays();
+ if(currentStayTab==='inside')renderInside();
+ if(currentStayTab==='reservations')renderReservations();
+ if(currentStayTab==='dashboard')await loadDashboard();
+}
 function renderReservations(){const el=document.getElementById('reservationsBody');if(!el)return;const q=(document.getElementById('searchRes')?.value||'').toLowerCase(),now=Date.now();const rows=reservations.filter(r=>!r.last_movement_at&&new Date(r.exit_at).getTime()>now&&!['cancelled','expired','completed'].includes(r.status)).filter(r=>!q||[r.reference,r.customer_name,r.plate,r.vehicle_make_model].some(x=>String(x||'').toLowerCase().includes(q)));el.innerHTML='<div class="muted" style="margin-bottom:10px">Solo reservas pendientes de su primera entrada. Cuando el vehículo entra, pasa al Planning diario y a Vehículos dentro/fuera.</div>'+reservationTable(rows,true)}
 function activeBlockForSpot(spotId){const now=Date.now();return capacityBlocks.find(b=>b.spot_id===spotId&&b.active&&new Date(b.starts_at).getTime()<=now&&new Date(b.ends_at).getTime()>now)}
 function reservedOutsideSpotIds(){const now=Date.now();return new Set(reservations.filter(r=>r.vehicle_presence==='FUERA'&&r.last_movement_at&&r.assigned_spot_id&&new Date(r.exit_at).getTime()>now).map(r=>r.assigned_spot_id))}
@@ -523,7 +566,7 @@ function renderTotalStays(){
  el.innerHTML=h+'</tbody></table></div></div>';
  updateStayDebts('total',rows.map((x,i)=>({key:i,end:x.presence==='DENTRO'?x.end:null,vehicle:x.vehicle,vehicleType:x.vehicleType})));
 }
-async function loadTotalStays(){await Promise.all([loadReservations(),loadInside()]);await loadOutside();renderTotalStays()}
+async function loadTotalStays(){await Promise.all([loadReservations({includeInvoices:false}),loadInside()]);await loadOutside();renderTotalStays()}
 async function readTotalStayReportRows(){
  const pageSize=500;
  const reportReservations=[];
@@ -715,7 +758,7 @@ db.auth.onAuthStateChange((_event,session)=>{currentSession=session;if(session&&
 
 <script src="authorized-plates.js?v=entry-warning-20261026"></script>
 <script src="hotel-payments.js?v=void-hotel-batches-20261130"></script>
-<script src="stay-completion.js?v=overdue-checkout-20261210"></script>
+<script src="stay-completion.js?v=outside-refresh-20261210"></script>
 <script src="staff-users.js?v=access-20261017-users-20261016"></script>
 <script src="rotation-spots.js?v=shared-entry-reprint-20261126"></script>
 <script src="print-profiles.js?v=stay-list-full-a4-20261031"></script>
