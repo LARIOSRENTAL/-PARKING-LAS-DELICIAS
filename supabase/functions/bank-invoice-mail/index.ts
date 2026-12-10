@@ -20,9 +20,7 @@ function getInvoiceLogo() {
   });
 }
 
-async function sendInvoiceEmail(apiKey: string, payload: {to: string[]}, idempotencyKey: string) {
-  const includesOffice = payload.to.some(recipient => recipient.trim().toLowerCase() === officeMailbox);
-  const archivedPayload = includesOffice ? payload : {...payload, bcc: [officeMailbox]};
+async function sendInvoiceEmail(apiKey: string, payload: unknown, idempotencyKey: string) {
   const response = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: {
@@ -30,7 +28,7 @@ async function sendInvoiceEmail(apiKey: string, payload: {to: string[]}, idempot
       'Content-Type': 'application/json',
       'Idempotency-Key': idempotencyKey
     },
-    body: JSON.stringify(archivedPayload),
+    body: JSON.stringify(payload),
     signal: AbortSignal.timeout(20000)
   });
   const result = await response.json().catch(() => ({}));
@@ -132,6 +130,7 @@ Deno.serve(async(req:Request)=>{
  try {
   const pdf=await buildInvoicePdf(job.invoice,PDFLib,await getInvoiceLogo()),invoice=job.invoice,month=new Date(invoice.billing_month+'T12:00:00Z').toLocaleDateString('es-ES',{month:'long',year:'numeric'}),message='Adjuntamos la factura '+invoice.number+' de su abono mensual de '+month+'. El pago se ha registrado mediante banco.';
   const payload:any={from:invoiceSender,to:[job.recipient],reply_to:officeMailbox,subject:'Factura '+invoice.number+' · Parking Las Delicias · '+month,html:'<p>Hola '+esc(invoice.customer_name)+',</p><p>'+esc(message)+'</p><p>Gracias,<br>Parking Las Delicias</p>',text:'Hola '+invoice.customer_name+',\n\n'+message+'\n\nParking Las Delicias',attachments:[{filename:'Factura-'+invoice.number+'.pdf',content:base64(pdf)}]};
+  if (job.recipient.trim().toLowerCase() !== officeMailbox) payload.bcc = [officeMailbox];
   const {response,result}=await sendInvoiceEmail(apiKey,payload,'parking-bank-invoice-'+job.id);
   if(!response.ok||!result.id){detail=String(result.message||'Servicio de correo: HTTP '+response.status).slice(0,800);status=response.status===401||response.status===403?'provider_unconfigured':'error';failed++}else{status='sent';providerId=result.id;sent++}
  }catch(e){detail=String((e as Error).message||e).slice(0,800);failed++}await new Promise(resolve=>setTimeout(resolve,700))
