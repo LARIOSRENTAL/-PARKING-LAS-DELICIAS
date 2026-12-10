@@ -20,7 +20,9 @@ function getInvoiceLogo() {
   });
 }
 
-async function sendInvoiceEmail(apiKey: string, payload: unknown, idempotencyKey: string) {
+async function sendInvoiceEmail(apiKey: string, payload: {to: string[]}, idempotencyKey: string) {
+  const includesOffice = payload.to.some(recipient => recipient.trim().toLowerCase() === officeMailbox);
+  const archivedPayload = includesOffice ? payload : {...payload, bcc: [officeMailbox]};
   const response = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: {
@@ -28,7 +30,7 @@ async function sendInvoiceEmail(apiKey: string, payload: unknown, idempotencyKey
       'Content-Type': 'application/json',
       'Idempotency-Key': idempotencyKey
     },
-    body: JSON.stringify(payload),
+    body: JSON.stringify(archivedPayload),
     signal: AbortSignal.timeout(20000)
   });
   const result = await response.json().catch(() => ({}));
@@ -86,8 +88,18 @@ Deno.serve(async(req:Request)=>{
    if (!/^[0-9a-f-]{36}$/i.test(invoiceId)) return json({error:'No se encontró la factura.'},400);
    const {data:invoice,error:invoiceError}=await admin.from('parking_invoices').select('*').eq('id',invoiceId).maybeSingle();
    if(invoiceError)throw invoiceError;
-   if(!invoice)return json({error:'La factura ya no está disponible.'},404);
-   const actualInvoice={...invoice,number:invoice.display_number||invoice.number};
+   let document=invoice;
+   if(!document){
+     const {data:receipt,error:receiptError}=await admin.from('parking_simplified_invoices').select('*').eq('id',invoiceId).in('series',['OTH','OTD']).maybeSingle();
+     if(receiptError)throw receiptError;
+     if(receipt && [receipt.customer_name,receipt.customer_tax_id,receipt.customer_address].every(v=>String(v||'').trim())){
+       const {data:movement,error:movementError}=await admin.from('parking_cash_movements').select('entity_type,description,plate,payment_method').eq('id',receipt.movement_id).maybeSingle();
+       if(movementError)throw movementError;
+       if(movement && ['rotation','reservation','stay_change','hotel_batch','commerce_sale','subscriber'].includes(movement.entity_type))document={...receipt,vehicle:movement.description,plate:movement.plate,payment_context:{payment_method:movement.payment_method},discount_eur:0};
+     }
+   }
+   if(!document)return json({error:'La factura ya no está disponible.'},404);
+   const actualInvoice={...document,number:document.display_number||document.number};
    const pdf=await buildInvoicePdf(actualInvoice,PDFLib,await getInvoiceLogo());
    const pending=body.pending_payment===true;
    const message=pending
@@ -100,9 +112,15 @@ Deno.serve(async(req:Request)=>{
      text:'Hola '+actualInvoice.customer_name+',\n\n'+message+'\n\nParking Las Delicias',
      attachments:[{filename:'Factura-'+actualInvoice.number+'.pdf',content:base64(pdf)}]
    };
-   const {response,result}=await sendInvoiceEmail(apiKey,payload,'parking-customer-invoice-'+invoiceId+'-'+crypto.randomUUID());
-   if(!response.ok||!result.id)return json({emailSent:false,providerStatus:response.status,error:String(result.message||'El servicio de correo no confirmó el envío').slice(0,800)},502);
-   return json({emailSent:true,recipient,providerId:result.id,invoiceNumber:actualInvoice.number,pdfBytes:pdf.length});
+   const attempt=crypto.randomUUID();
+   const record=async(status:string,provider:string|null=null,detail:string|null=null)=>{const r=await admin.rpc('parking_invoice_email_receipt_write',{p_id:attempt,p_invoice_id:invoiceId,p_number:String(actualInvoice.number),p_recipient:recipient,p_status:status,p_provider_id:provider,p_error:detail});if(r.error)throw r.error;};
+   await record('pending');
+   let outcome;
+   try{outcome=await sendInvoiceEmail(apiKey,payload,'parking-customer-invoice-'+attempt);}catch(e){await record('error',null,String(e).slice(0,800));return json({emailSent:false,error:'No se pudo confirmar la respuesta del proveedor. Revisa el historial antes de repetir.'},502);}
+   const {response,result}=outcome;
+   if(!response.ok||!result.id){const detail=String(result.message||'El servicio de correo no confirmó el envío').slice(0,800);await record('error',null,detail);return json({emailSent:false,providerStatus:response.status,error:detail},502);}
+   await record('accepted',result.id);
+   return json({emailSent:true,recipient,providerId:result.id,invoiceNumber:actualInvoice.number,pdfBytes:pdf.length,receiptId:attempt});
  }
  if (body.action !== 'process') return json({error:'Acción inválida'},400);
  if (!customerSendingEnabled || !apiKey) {
