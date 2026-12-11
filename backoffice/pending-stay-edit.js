@@ -1,7 +1,16 @@
 /* Reservation edits never collect money; paid stays use the amendment workflow. */
 let pendingStayEditState=null;
 function pendingStayLocalDate(value){const date=new Date(value);return new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16);}
-function pendingStayPeriod(){const date=new Date(opsEl('pendingStayEntry').value),days=Number(opsEl('pendingStayDays').value);if(!Number.isFinite(date.getTime())||!Number.isInteger(days)||days<1||days>24)throw Error('Indica fecha de entrada y entre 1 y 24 días.');const original=pendingStayEditState?.reservation;return {entry_at:original&&opsEl('pendingStayEntry').value===pendingStayLocalDate(original.entry_at)?original.entry_at:date.toISOString(),duration_days:days};}
+function pendingStayPeriod(){
+ const original=pendingStayEditState.reservation,input=opsEl('pendingStayEntry').value;
+ const fixed=input!==pendingStayLocalDate(original.entry_at);
+ const entry=fixed?new Date(input).getTime():Date.parse(original.entry_at);
+ const required=Math.ceil((Date.parse(original.exit_at)-entry)/86400000);
+ const days=fixed?Math.max(Number(original.duration_days),required):Number(opsEl('pendingStayDays').value);
+ if(!Number.isFinite(entry)||!Number.isInteger(days)||days<1||days>24)throw Error('Indica fecha de entrada y entre 1 y 24 días.');
+ if(fixed&&required<1)throw Error('La entrada debe ser anterior a la salida prevista.');
+ return {entry_at:fixed?new Date(entry).toISOString():original.entry_at,duration_days:days,keep_exit_at:fixed};
+}
 function compactPendingStayModal(){const modal=opsEl('parkingOpsModal');if(!modal)return;const card=modal.querySelector('.modalCard'),body=modal.querySelector('.modalBody'),actions=body?.querySelector('.actions');if(!card||!body||!actions)return;card.style.cssText='max-width:860px;max-height:94vh;display:flex;flex-direction:column;overflow:hidden';body.style.cssText='overflow:auto;min-height:0;padding:12px 20px';const footer=document.createElement('div');footer.style.cssText='padding:8px 20px;background:white;border-top:1px solid #ddd;flex-shrink:0';actions.style.marginTop='0';footer.append(actions,opsEl('parkingOpsMessage'));card.append(footer);for(const el of body.querySelectorAll('.field'))el.style.marginBottom='6px';for(const el of body.querySelectorAll('input,select,textarea'))el.style.padding='8px';}
 
 editVehicleData=async function(id){
@@ -15,9 +24,17 @@ editVehicleData=async function(id){
 async function quotePendingStayEdit(){
  const state=pendingStayEditState;if(!state)return;const serial=++state.serial,type=opsEl('pendingStayType').value;state.ready=false;opsEl('pendingStaySave').disabled=true;
  try{
-  const period=pendingStayPeriod();opsEl('pendingStayEnd').textContent='Fin previsto: '+fmt(new Date(Date.parse(period.entry_at)+period.duration_days*86400000).toISOString());
+  const daysInput=opsEl('pendingStayDays'),r=state.reservation;
+  const fixed=opsEl('pendingStayEntry').value!==pendingStayLocalDate(r.entry_at);
+  daysInput.disabled=fixed;
+  if(!fixed&&state.fixed)daysInput.value=r.duration_days;
+  state.fixed=fixed;
+  const period=pendingStayPeriod();
+  if(fixed)daysInput.value=period.duration_days;
+  const exit=fixed||period.duration_days===Number(r.duration_days)?r.exit_at:new Date(Date.parse(period.entry_at)+period.duration_days*86400000).toISOString();
+  opsEl('pendingStayEnd').textContent='Fin previsto: '+fmt(exit);
   let price=state.reservation.amount_eur;
-  if(type!==state.reservation.vehicle_type_id||period.duration_days!==Number(state.reservation.duration_days)||Date.parse(period.entry_at)!==Date.parse(state.reservation.entry_at)){const result=state.reservation.source==='web'?await db.rpc('parking_stay_category_quote',{p_reservation_id:state.reservation.id,p_days:period.duration_days,p_vehicle_type_id:type}):await db.rpc('parking_stay_price',{p_vehicle_type_id:type,p_days:period.duration_days,p_entry_at:period.entry_at});if(result.error)throw result.error;if(result.data===null)throw Error('No hay tarifa para esta categoría y duración.');price=result.data;}
+  if(type!==state.reservation.vehicle_type_id||period.duration_days!==Number(state.reservation.duration_days)){const result=state.reservation.source==='web'?await db.rpc('parking_stay_category_quote',{p_reservation_id:state.reservation.id,p_days:period.duration_days,p_vehicle_type_id:type}):await db.rpc('parking_stay_price',{p_vehicle_type_id:type,p_days:period.duration_days,p_entry_at:period.entry_at});if(result.error)throw result.error;if(result.data===null)throw Error('No hay tarifa para esta categoría y duración.');price=result.data;}
   if(pendingStayEditState!==state||state.serial!==serial||!opsEl('pendingStaySave'))return;
   state.ready=true;opsEl('pendingStayTariffPrice').textContent='Precio de la estancia: '+money(price);opsEl('pendingStaySave').disabled=state.busy;opsEl('parkingOpsMessage').textContent='';
  }catch(e){if(pendingStayEditState===state&&state.serial===serial&&opsEl('parkingOpsMessage'))opsEl('parkingOpsMessage').textContent=e.message;}

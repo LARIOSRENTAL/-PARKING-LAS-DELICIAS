@@ -18,7 +18,9 @@ const enter=id=>({key:'Enter',target:node(id),preventDefault(){},stopImmediatePr
  ctx.showParkingInvoicePreview=async()=>editDocuments.push('invoice');
  ctx.db.rpc=async(name,args)=>{
   calls.push({name,args});
-  return name==='parking_stay_price'?{data:args.p_days*19}:{data:{reservation,receipt:{number:'1'},invoice:{number:'2'}}};
+  if(name==='parking_stay_price')return {data:args.p_days*19};
+  const charge=args.p_data.amount_eur>reservation.amount_eur;
+  return {data:{reservation,receipt:charge?{number:'1'}:null,invoice:charge?{number:'2'}:null}};
  };
  for(const price of [19,40]){
   await ctx.modifyReservation('stay');
@@ -31,6 +33,13 @@ const enter=id=>({key:'Enter',target:node(id),preventDefault(){},stopImmediatePr
   assert.equal(calls.at(-1).args.p_data.print_ticket,false);
   assert.deepEqual(editDocuments,[]);
  }
+ reservation.last_movement_at=reservation.entry_at;
+ await ctx.modifyReservation('stay');
+ await ctx.quoteStayEdit();
+ node('stayEditNotes').value='Actualizar solo las notas';
+ await ctx.saveStayEdit();
+ assert.equal(calls.at(-1).args.p_data.notes,'Actualizar solo las notas');
+ assert.deepEqual(editDocuments,[]);
  const html=fs.readFileSync(path.join(root,'backoffice/index.html'),'utf8');const manual=html.slice(html.indexOf('<section id="manual"'),html.indexOf('</section>',html.indexOf('<section id="manual"')));assert(manual.indexOf('id="mNotes"')<manual.indexOf('<details'));assert(manual.indexOf('id="mName"')>manual.indexOf('<details'));assert(!manual.includes('<details open'));assert(!html.includes('Cobrar / Ticket'));
  const inside=html.split('\n').find(l=>l.startsWith('function renderInside(')),outside=html.split('\n').find(l=>l.startsWith('function renderOutside('));for(const text of [inside,outside])assert(!/Cambiar plaza|Reimprimir bono|Modificar reserva/.test(text));
  const printSource=html.slice(html.indexOf('async function printTotalStays('),html.indexOf('async function loadInside()'));assert(printSource.includes("over?'overdue':x.presence==='DENTRO'?'inside':'outside'"));assert(!printSource.includes('<button'));
