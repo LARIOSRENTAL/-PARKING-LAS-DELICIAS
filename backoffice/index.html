@@ -61,7 +61,29 @@
 <section id="dashboard" class="section active"><div id="overdueAlert"></div><div id="kpis" class="grid4"></div><div class="todayStack"><div class="panel"><h3>Entradas de hoy</h3><div id="todayIn"></div></div><div class="panel"><h3>Salidas de hoy</h3><div id="todayOut"></div></div></div></section>
 
 <section id="manual" class="section"><div class="panel"><h2>Nueva estancia</h2><div id="manualDatePolicy" class="muted" style="margin:-6px 0 14px"></div><div class="manualDatesGrid"><div class="field"><label>Tipo vehículo</label><select id="mType" onchange="updateManualPrice()"></select></div><div class="field manualDateField"><label>Entrada</label><input id="mEntry" type="datetime-local" onchange="manualStayBasisChanged()"></div><div class="field"><label>Días</label><select id="mDays" onchange="manualStayBasisChanged()"></select></div><div class="field manualDateField"><label for="mExit">Fecha de salida prevista</label><div class="manualExitPicker"><input id="mExit" type="datetime-local" onchange="manualStayExitChanged()" aria-describedby="mExitWeekday"><button type="button" class="mini" onclick="openManualExitCalendar()" aria-label="Abrir calendario de salida" title="Abrir calendario de salida">📅</button></div><small id="mExitWeekday" class="muted" aria-live="polite"></small></div></div><p class="manualCompactHelp">Elige la salida en el calendario. Los días y el precio se actualizan automáticamente.</p><div class="manualVehicleGrid"><div class="field"><label>Matrícula</label><input id="mPlate" placeholder="OBLIGATORIA" autocomplete="off"></div><div class="field"><label>Marca / modelo</label><input id="mModel" placeholder="OBLIGATORIO"></div><div class="field"><label>Nº control</label><input value="Automático al crear la reserva" disabled></div></div><div class="manualPaymentGrid"><div class="field hidden"><label>Forma de pago</label><select id="mPayment" onchange="updateManualPaymentUI()"><option value="cash">Efectivo</option><option value="card">Tarjeta</option><option value="hotel_voucher">Bonos hotel</option></select></div><div id="mPriceField" class="field hidden"><label>Precio de la reserva</label><input id="mPrice" type="number" min="0" step="0.01" inputmode="decimal" style="font-size:20px;font-weight:900;text-align:right"></div></div><div id="mHotelWrap" class="field hidden"><label>Hotel que entrega los bonos</label><input id="mHotelName" list="hotelNameList" placeholder="Escribe o selecciona hotel" oninput="updateManualPaymentUI()"><datalist id="hotelNameList"></datalist><small id="mHotelBalance" class="muted"></small></div><div class="field"><label>Notas</label><input id="mNotes"></div><details class="clientData"><summary>Datos del cliente (opcional)</summary><div class="grid3"><div class="field"><label>Nombre y apellidos</label><input id="mName"></div><div class="field"><label>Teléfono</label><input id="mPhone"></div><div class="field"><label>Email</label><input id="mEmail" type="email"></div></div></details><div class="field hidden" id="manualReceiptWrap"><label><input id="mReceiptPrint" type="checkbox" style="width:auto"> Imprimir ticket de factura simplificada al cobrar la estancia</label></div><div id="manualPaymentHint" class="muted hidden" style="margin:-2px 0 8px"></div><button class="btn green" onclick="createManualReservation()">Crear estancia</button><div id="manualMsg"></div></div></section>
-<section id="hotelStays" class="section"><div class="panel"><h2>Crear bonos hotel</h2><div class="grid3"><div class="field"><label>Hotel / apartamentos</label><div style="position:relative;display:flex;width:100%;gap:4px"><input id="hotelBatchHotel" placeholder="Escribe o selecciona un hotel / apartamento" autocomplete="off" style="min-width:0;flex:1" onfocus="filterHotelBatchOptions(true)" oninput="filterHotelBatchOptions(true)" onkeydown="if(event.key==='Escape')hideHotelBatchOptions()" ><button type="button" aria-label="Ver hoteles" title="Ver todos los hoteles" onclick="toggleHotelBatchOptions()" style="padding:0 12px;border:1px solid #dce5ef;border-radius:10px;background:#eef4f8">▾</button><div id="hotelBatchChoices" style="display:none;position:absolute;top:100%;left:0;right:0;max-height:230px;overflow-y:auto;background:white;z-index:70;border:1px solid #c8d7e5;border-radius:10px;box-shadow:0 10px 24px #162e4233"></div></div></div><div class="field"><label>Días (mínimo 10)</label><input id="hotelBatchDays" type="number" min="10" value="10" oninput="updateHotelBatchTotal()"></div><div class="field"><label>Forma de pago de los bonos</label><select id="hotelBatchMethod"><option value="pending">Pendiente de pago</option><option value="cash">Efectivo</option><option value="card">Tarjeta</option><option value="bank">Banco</option></select></div><div class="field"><label>Importe</label><strong id="hotelBatchTotal">130,00 €</strong><small>13 €/día hasta 199 bonos · 12 €/día desde 200 bonos</small></div></div><div class="actions"><button class="btn green" onclick="createHotelBatch()">Crear bonos e imprimir</button><button class="btn light" onclick="createHotelBatchPendingPrint()">Crear bonos pendientes de impresión</button></div><div id="hotelBatchMsg"></div></div><div class="panel"><h2>Bonos disponibles por hotel</h2><div id="hotelBalances"></div></div></section><section id="reservations" class="section"><div class="toolbar"><h2 style="margin:0">Reservas</h2><div style="display:flex;align-items:center;gap:6px;min-width:0"><input id="searchRes" placeholder="Buscar matrícula, cliente o referencia" oninput="renderReservations()" autocomplete="off" style="flex:1;min-width:0" onkeydown="if(event.key==='Escape'){this.value='';renderReservations()}"><button type="button" class="btn light" aria-label="Borrar búsqueda de reservas" title="Borrar búsqueda" style="flex:none;font-size:21px;line-height:1;padding:8px 12px" onclick="const input=document.getElementById('searchRes');input.value='';renderReservations();input.focus()">×</button></div></div><div id="reservationsBody"></div></section>
+<section id="hotelStays" class="section"><div class="panel"><h2>Crear bonos hotel</h2><div class="grid3"><div class="field"><label>Hotel / apartamentos</label><div style="position:relative;display:flex;width:100%;gap:4px"><input id="hotelBatchHotel" placeholder="Escribe o selecciona un hotel / apartamento" autocomplete="off" style="min-width:0;flex:1" onfocus="filterHotelBatchOptions(true)" oninput="filterHotelBatchOptions(true)" onkeydown="if(event.key==='Escape')hideHotelBatchOptions()" ><button type="button" aria-label="Ver hoteles" title="Ver todos los hoteles" onclick="toggleHotelBatchOptions()" style="padding:0 12px;border:1px solid #dce5ef;border-radius:10px;background:#eef4f8">▾</button><div id="hotelBatchChoices" style="display:none;position:absolute;top:100%;left:0;right:0;max-height:230px;overflow-y:auto;background:white;z-index:70;border:1px solid #c8d7e5;border-radius:10px;box-shadow:0 10px 24px #162e4233"></div></div></div><div class="field"><label>Días (mínimo 10)</label><input id="hotelBatchDays" type="number" min="10" value="10" oninput="updateHotelBatchTotal()"></div><div class="field"><label>Forma de pago de los bonos</label><select id="hotelBatchMethod"><option value="pending">Pendiente de pago</option><option value="cash">Efectivo</option><option value="card">Tarjeta</option><option value="bank">Banco</option></select></div><div class="field"><label>Importe</label><strong id="hotelBatchTotal">130,00 €</strong><small>13 €/día hasta 199 bonos · 12 €/día desde 200 bonos</small></div></div><div class="actions"><button class="btn green" onclick="createHotelBatch()">Crear bonos e imprimir</button><button class="btn light" onclick="createHotelBatchPendingPrint()">Crear bonos pendientes de impresión</button></div><div id="hotelBatchMsg"></div></div><div class="panel"><h2>Bonos disponibles por hotel</h2><div id="hotelBalances"></div></div></section><section id="reservations" class="section">
+ <div class="toolbar">
+  <div class="actions" style="align-items:center;gap:10px">
+   <h2 style="margin:0">Reservas</h2>
+   <div class="actions" role="status">
+    <span class="tag" id="reservationTotal"></span>
+    <span class="tag" id="reservationToday"></span>
+   </div>
+  </div>
+  <div class="actions" style="align-items:center">
+   <label style="display:flex;align-items:center;gap:7px;font-weight:700">Ordenar
+    <select id="reservationOrder" onchange="renderReservations()">
+     <option value="entry">Entrada inicial</option>
+     <option value="soon">Salida pronto</option>
+     <option value="late">Salida tarde</option>
+     <option value="spot">Por plaza</option>
+    </select>
+   </label>
+   <div style="display:flex;align-items:center;gap:6px;min-width:0"><input id="searchRes" placeholder="Buscar matrícula, cliente o referencia" oninput="renderReservations()" autocomplete="off" style="flex:1;min-width:0" onkeydown="if(event.key==='Escape'){this.value='';renderReservations()}"><button type="button" class="btn light" aria-label="Borrar búsqueda de reservas" title="Borrar búsqueda" style="flex:none;font-size:21px;line-height:1;padding:8px 12px" onclick="const input=document.getElementById('searchRes');input.value='';renderReservations();input.focus()">×</button></div>
+  </div>
+ </div>
+ <div id="reservationsBody"></div>
+</section>
 <section id="totalStays" class="section"><div class="toolbar"><div><h2 style="margin:0">Total estancias activas</h2><div class="muted">Vehículos con estancia iniciada: dentro y fuera con plaza conservada.</div></div><div class="actions"><label style="display:flex;align-items:center;gap:7px;font-weight:700">Ordenar <select id="totalStayOrder" onchange="setTotalStayOrder(this.value)"><option value="soon">Salida pronto</option><option value="late">Salida tarde</option><option value="spot">Por plaza</option></select></label><button class="btn dark" id="printTotalStaysBtn" onclick="printTotalStays()">Imprimir listado</button></div></div><div class="field"><label for="totalStaySearch">Buscar por matrícula</label><input id="totalStaySearch" type="search" placeholder="Escribe una matrícula…" oninput="renderTotalStays()" autocomplete="off"></div><div id="totalStaysBody"></div></section>
 <section id="inside" class="section"><div class="toolbar"><div><h2 style="margin:0">Vehículos dentro</h2><div class="muted">Vehículos que se encuentran físicamente dentro del parking.</div></div><button class="btn light" onclick="loadInside()">Actualizar</button></div><div id="insideBody"></div></section>
 <section id="outside" class="section"><div class="toolbar"><div><h2 style="margin:0">Vehículos fuera</h2><div class="muted">Vehículos que ya han entrado al parking, han salido temporalmente y todavía tienen una estancia vigente.</div></div><button class="btn light" onclick="loadOutside()">Actualizar</button></div><div id="outsideBody"></div></section>
@@ -296,7 +318,19 @@ document.addEventListener('click',function(ev){
   const code=btn.getAttribute('onclick')||'';
   if(operationalActions.some(fn=>code.includes(fn+'('))){ev.preventDefault();ev.stopImmediatePropagation();alert('Acceso libre de gerente: modo de consulta. Para realizar operaciones debes entrar en turno.')}} ,true);
 function configureManualDatePolicy(){const el=document.getElementById('manualDatePolicy');const input=document.getElementById('mEntry');if(!el||!input)return;input.removeAttribute('min');el.textContent='Admite fechas pasadas, actuales o futuras.'}
-function ensurePlanningRefresh(){if(planningRefreshTimer)return;planningRefreshTimer=setInterval(async()=>{const active=document.querySelector('.mainNav button.active')?.dataset.area;if(active==='spots'){await Promise.all([loadReservations({includeInvoices:false}),loadInside()]);await loadSpots()}},60000)}
+function ensurePlanningRefresh(){
+ if(planningRefreshTimer)return;
+ planningRefreshTimer=setInterval(async()=>{
+  const active=document.querySelector('.mainNav button.active')?.dataset.area;
+  if(active==='spots'){
+   await Promise.all([loadReservations({includeInvoices:false}),loadInside()]);
+   await loadSpots();
+  }
+  if(active==='stays'&&currentStayTab==='reservations'&&reservationRenderedDay!==reservationDateInMadrid.format(new Date())){
+   renderReservations();
+  }
+ },60000);
+}
 async function refreshAll(){ensurePlanningRefresh();const active=document.querySelector('.mainNav button.active')?.dataset.area;await Promise.all([loadReservations(),loadInside()]);if(active==='stays'){if(currentStayTab==='outside'||currentStayTab==='totalStays')await loadOutside();if(currentStayTab==='dashboard')await loadDashboard();if(currentStayTab==='totalStays')renderTotalStays()}if(active==='spots')await loadSpots();if(active==='rotation')await initRotation();}
 let currentStayTab='dashboard';
 const PARKING_NAV_AREAS=['rotation','stays','subscribers','spots','cashbook','withdrawals','blacklist','rates','users','myUser','billing'];
@@ -309,7 +343,7 @@ function rememberActiveParkingNavigation(){const area=document.querySelector('.m
 window.addEventListener('pagehide',rememberActiveParkingNavigation);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')rememberActiveParkingNavigation()});
 function showArea(area){if(area==='withdrawals'){if(typeof cashbookActiveTab!=='undefined')cashbookActiveTab='withdrawals';area='cashbook'}if(area==='users'&&!['admin','manager'].includes(currentProfile?.role))return;if(area==='rates'&&!canManageRates())return;if(area==='myUser'&&['admin','manager'].includes(currentProfile?.role)){area='users'}if(area==='billing'&&currentProfile?.role!=='admin')return;document.querySelectorAll('.mainNav button').forEach(x=>x.classList.toggle('active',x.dataset.area===area));document.querySelectorAll('.section').forEach(x=>x.classList.remove('active'));staysNav.classList.toggle('hidden',area!=='stays');document.getElementById('rotationNav')?.classList.toggle('hidden',area!=='rotation');if(area==='stays'){document.getElementById(currentStayTab).classList.add('active');loadStayTab(currentStayTab)}else{document.getElementById(area).classList.add('active');if(area==='blacklist')loadParkingBlacklist();if(area==='authorized')loadParkingAuthorized();if(area==='spots')loadSpots();if(area==='cashbook')loadCashbook();if(area==='billing')loadBillingMovements();if(area==='withdrawals')loadCashWithdrawals();if(area==='rates')loadRateConfiguration();if(area==='rotation')initRotation();if(area==='subscribers')loadMonthlySubscribers();if(area==='users')loadStaffUsers()}saveParkingNavigation(area)}
-function loadStayTab(tab){if(tab==='manual'){manualStayExitIsCustom=false;mEntry.value=localInput(new Date());mType.value=vehicleTypes.find(v=>v.code==='XL')?.id||mType.value;updateManualPrice();updateManualPaymentUI()}if(tab==='inside')loadInside();if(tab==='totalStays')loadTotalStays();if(tab==='hotelStays')loadParkingHotels();if(tab==='outside')loadOutside();if(tab==='reservations')loadReservations();if(tab==='dashboard')loadDashboard()}
+function loadStayTab(tab){if(tab==='manual'){manualStayExitIsCustom=false;mEntry.value=localInput(new Date());mType.value=vehicleTypes.find(v=>v.code==='XL')?.id||mType.value;updateManualPrice();updateManualPaymentUI()}if(tab==='inside')loadInside();if(tab==='totalStays')loadTotalStays();if(tab==='hotelStays')loadParkingHotels();if(tab==='outside')loadOutside();if(tab==='reservations'){document.getElementById('reservationOrder').value='entry';renderReservations();loadReservations()}if(tab==='dashboard')loadDashboard()}
 document.querySelectorAll('#staysNav button[data-tab]').forEach(b=>b.onclick=()=>{currentStayTab=b.dataset.tab;saveParkingNavigation('stays');document.querySelectorAll('#staysNav button').forEach(x=>x.classList.toggle('active',x===b));document.querySelectorAll('.section').forEach(x=>x.classList.remove('active'));document.getElementById(currentStayTab).classList.add('active');loadStayTab(currentStayTab)});
 function showRateTab(tab){document.querySelectorAll('.rateTabs button').forEach(x=>x.classList.toggle('active',x.dataset.rate===tab));document.querySelectorAll('.ratePanel').forEach(x=>x.classList.toggle('active',x.id==='rate-'+tab));if(tab==='days')renderDailyRates();if(tab==='hourly')renderHourlyRates()}
 function renderDailyRates(){const el=document.getElementById('dailyRatesBody');if(!el)return;if(!tariffs.length){el.innerHTML='<div class="muted">No hay tarifas de estancias configuradas.</div>';return}const types=vehicleTypes.filter(v=>tariffs.some(t=>t.vehicle_type_id===v.id));let h='<div class="tableWrap"><table class="rateMatrix"><thead><tr><th>Días</th>'+types.map(v=>'<th>'+esc(v.name)+'</th>').join('')+'</tr></thead><tbody>';for(let d=1;d<=24;d++){h+='<tr><td>'+d+(d===1?' día':' días')+'</td>'+types.map(v=>{const t=tariffs.find(x=>x.vehicle_type_id===v.id&&Number(x.days)===d);return '<td>'+(t?money(t.price_eur):'—')+'</td>'}).join('')+'</tr>'}el.innerHTML=h+'</tbody></table></div>'}
@@ -486,7 +520,41 @@ async function refreshFinishedOutsideStay(id){
  if(currentStayTab==='reservations')renderReservations();
  if(currentStayTab==='dashboard')await loadDashboard();
 }
-function renderReservations(){const el=document.getElementById('reservationsBody');if(!el)return;const q=(document.getElementById('searchRes')?.value||'').toLowerCase(),now=Date.now();const rows=reservations.filter(r=>!r.last_movement_at&&new Date(r.exit_at).getTime()>now&&!['cancelled','expired','completed'].includes(r.status)).filter(r=>!q||[r.reference,r.customer_name,r.plate,r.vehicle_make_model].some(x=>String(x||'').toLowerCase().includes(q)));el.innerHTML='<div class="muted" style="margin-bottom:10px">Solo reservas pendientes de su primera entrada. Cuando el vehículo entra, pasa al Planning diario y a Vehículos dentro/fuera.</div>'+reservationTable(rows,true)}
+const reservationDateInMadrid=new Intl.DateTimeFormat('es-ES',{timeZone:'Europe/Madrid',dateStyle:'short'});
+let reservationRenderedDay;
+function renderReservations(){
+ const el=document.getElementById('reservationsBody');
+ if(!el)return;
+ const q=(document.getElementById('searchRes')?.value||'').toLowerCase();
+ const mode=document.getElementById('reservationOrder')?.value;
+ const now=Date.now(),today=reservationDateInMadrid.format(now);
+ const pending=reservations.filter(r=>!r.last_movement_at&&Date.parse(r.exit_at)>now&&!['cancelled','expired','completed'].includes(r.status));
+ const arrivalsToday=pending.filter(r=>{
+  const entry=Date.parse(r.entry_at);
+  return Number.isFinite(entry)&&reservationDateInMadrid.format(entry)===today;
+ }).length;
+ document.getElementById('reservationTotal').textContent=pending.length+' en total';
+ document.getElementById('reservationToday').textContent=arrivalsToday+' pendientes hoy';
+ reservationRenderedDay=today;
+
+ const rows=pending.filter(r=>!q||[r.reference,r.customer_name,r.plate,r.vehicle_make_model].some(x=>String(x||'').toLowerCase().includes(q)));
+ const byEntry=(a,b)=>Date.parse(a.entry_at)-Date.parse(b.entry_at);
+ const byExit=(a,b)=>Date.parse(a.exit_at)-Date.parse(b.exit_at);
+ if(mode==='spot'){
+  const spotCodes=new Map(spots.map(spot=>[spot.id,spot.code]));
+  rows.sort((a,b)=>{
+   const first=spotCodes.get(a.assigned_spot_id)||'',second=spotCodes.get(b.assigned_spot_id)||'';
+   return Number(!first)-Number(!second)||first.localeCompare(second,'es',{numeric:true})||byEntry(a,b);
+  });
+ }else if(mode==='soon'){
+  rows.sort((a,b)=>byExit(a,b)||byEntry(a,b));
+ }else if(mode==='late'){
+  rows.sort((a,b)=>byExit(b,a)||byEntry(a,b));
+ }else{
+  rows.sort(byEntry);
+ }
+ el.innerHTML='<div class="muted" style="margin-bottom:10px">Solo reservas pendientes de su primera entrada. Cuando el vehículo entra, pasa al Planning diario y a Vehículos dentro/fuera.</div>'+reservationTable(rows,true);
+}
 function activeBlockForSpot(spotId){const now=Date.now();return capacityBlocks.find(b=>b.spot_id===spotId&&b.active&&new Date(b.starts_at).getTime()<=now&&new Date(b.ends_at).getTime()>now)}
 function reservedOutsideSpotIds(){const now=Date.now();return new Set(reservations.filter(r=>r.vehicle_presence==='FUERA'&&r.last_movement_at&&r.assigned_spot_id&&new Date(r.exit_at).getTime()>now).map(r=>r.assigned_spot_id))}
 function freeSpotsFor(typeId){const used=new Set(insideSessions.map(s=>s.spot_id).filter(Boolean)),reserved=reservedOutsideSpotIds();return spots.filter(s=>s.vehicle_type_id===typeId&&!used.has(s.id)&&!reserved.has(s.id)&&!activeBlockForSpot(s.id))}
