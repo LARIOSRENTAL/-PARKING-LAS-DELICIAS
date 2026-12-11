@@ -343,7 +343,7 @@ function rememberActiveParkingNavigation(){const area=document.querySelector('.m
 window.addEventListener('pagehide',rememberActiveParkingNavigation);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')rememberActiveParkingNavigation()});
 function showArea(area){if(area==='withdrawals'){if(typeof cashbookActiveTab!=='undefined')cashbookActiveTab='withdrawals';area='cashbook'}if(area==='users'&&!['admin','manager'].includes(currentProfile?.role))return;if(area==='rates'&&!canManageRates())return;if(area==='myUser'&&['admin','manager'].includes(currentProfile?.role)){area='users'}if(area==='billing'&&currentProfile?.role!=='admin')return;document.querySelectorAll('.mainNav button').forEach(x=>x.classList.toggle('active',x.dataset.area===area));document.querySelectorAll('.section').forEach(x=>x.classList.remove('active'));staysNav.classList.toggle('hidden',area!=='stays');document.getElementById('rotationNav')?.classList.toggle('hidden',area!=='rotation');if(area==='stays'){document.getElementById(currentStayTab).classList.add('active');loadStayTab(currentStayTab)}else{document.getElementById(area).classList.add('active');if(area==='blacklist')loadParkingBlacklist();if(area==='authorized')loadParkingAuthorized();if(area==='spots')loadSpots();if(area==='cashbook')loadCashbook();if(area==='billing')loadBillingMovements();if(area==='withdrawals')loadCashWithdrawals();if(area==='rates')loadRateConfiguration();if(area==='rotation')initRotation();if(area==='subscribers')loadMonthlySubscribers();if(area==='users')loadStaffUsers()}saveParkingNavigation(area)}
-function loadStayTab(tab){if(tab==='manual'){manualStayExitIsCustom=false;mEntry.value=localInput(new Date());mType.value=vehicleTypes.find(v=>v.code==='XL')?.id||mType.value;updateManualPrice();updateManualPaymentUI()}if(tab==='inside')loadInside();if(tab==='totalStays')loadTotalStays();if(tab==='hotelStays')loadParkingHotels();if(tab==='outside')loadOutside();if(tab==='reservations'){document.getElementById('reservationOrder').value='entry';renderReservations();loadReservations()}if(tab==='dashboard')loadDashboard()}
+function loadStayTab(tab){if(tab==='manual'){manualStayExitIsCustom=false;mEntry.value=localInput(new Date());mType.value=vehicleTypes.find(v=>v.code==='XL')?.id||mType.value;updateManualPrice();updateManualPaymentUI()}if(tab==='inside')loadInside();if(tab==='totalStays')loadTotalStays();if(tab==='hotelStays')loadParkingHotels();if(tab==='outside')loadOutside();if(tab==='reservations'){document.getElementById('reservationOrder').value='entry';renderReservations();loadReservations({includeInvoices:false})}if(tab==='dashboard')loadDashboard()}
 document.querySelectorAll('#staysNav button[data-tab]').forEach(b=>b.onclick=()=>{currentStayTab=b.dataset.tab;saveParkingNavigation('stays');document.querySelectorAll('#staysNav button').forEach(x=>x.classList.toggle('active',x===b));document.querySelectorAll('.section').forEach(x=>x.classList.remove('active'));document.getElementById(currentStayTab).classList.add('active');loadStayTab(currentStayTab)});
 function showRateTab(tab){document.querySelectorAll('.rateTabs button').forEach(x=>x.classList.toggle('active',x.dataset.rate===tab));document.querySelectorAll('.ratePanel').forEach(x=>x.classList.toggle('active',x.id==='rate-'+tab));if(tab==='days')renderDailyRates();if(tab==='hourly')renderHourlyRates()}
 function renderDailyRates(){const el=document.getElementById('dailyRatesBody');if(!el)return;if(!tariffs.length){el.innerHTML='<div class="muted">No hay tarifas de estancias configuradas.</div>';return}const types=vehicleTypes.filter(v=>tariffs.some(t=>t.vehicle_type_id===v.id));let h='<div class="tableWrap"><table class="rateMatrix"><thead><tr><th>Días</th>'+types.map(v=>'<th>'+esc(v.name)+'</th>').join('')+'</tr></thead><tbody>';for(let d=1;d<=24;d++){h+='<tr><td>'+d+(d===1?' día':' días')+'</td>'+types.map(v=>{const t=tariffs.find(x=>x.vehicle_type_id===v.id&&Number(x.days)===d);return '<td>'+(t?money(t.price_eur):'—')+'</td>'}).join('')+'</tr>'}el.innerHTML=h+'</tbody></table></div>'}
@@ -477,7 +477,30 @@ function reservationRowsQuery(){return db.from('reservation_backoffice').select(
 function normalizeReservationRows(rows){return rows.map(x=>({...x,vehicle_types:{code:x.vehicle_type_code,name:x.vehicle_type_name}}))}
 let reservationLoadSerial=0;
 let reservationUpdatesDuringLoad=null;
-async function loadReservations({includeInvoices=true}={}){
+function applyReservationRow(updated){
+ const current=reservations.find(row=>row.id===updated.id);
+ if(current&&Date.parse(current.updated_at)>Date.parse(updated.updated_at))return;
+ reservationUpdatesDuringLoad?.set(updated.id,updated);
+ if(current)reservations=reservations.map(row=>row.id===updated.id?updated:row);
+ else reservations.push(updated);
+}
+function showCreatedStay(saved){
+ const type=vehicleTypes.find(t=>t.id===saved.vehicle_type_id);
+ const [row]=normalizeReservationRows([{...saved,vehicle_type_code:type?.code,vehicle_type_name:type?.name}]);
+ applyReservationRow(row);
+ if(!document.getElementById('manual').classList.contains('active'))return;
+ currentStayTab='reservations';
+ document.getElementById('reservationOrder').value='entry';
+ document.getElementById('searchRes').value='';
+ document.querySelectorAll('#staysNav button').forEach(button=>button.classList.toggle('active',button.dataset.tab==='reservations'));
+ document.querySelectorAll('.section').forEach(section=>section.classList.toggle('active',section.id==='reservations'));
+ saveParkingNavigation('stays');
+ renderReservations();
+ void refreshSharedStayAvailability()
+  .then(()=>{if(document.getElementById('reservations').classList.contains('active'))renderReservations()})
+  .catch(error=>console.warn('No se pudieron actualizar las plazas libres',error));
+}
+async function loadReservations({includeInvoices=true,beforeRender}={}){
  const serial=++reservationLoadSerial,updates=new Map(),rows=[],pageSize=500;
  reservationUpdatesDuringLoad=updates;
  try{
@@ -493,21 +516,26 @@ async function loadReservations({includeInvoices=true}={}){
    rows.push(...page);
    if(page.length<pageSize)break;
   }
-  reservations=normalizeReservationRows(rows).map(row=>updates.get(row.id)||row);
-  if(includeInvoices){
-   renderReservations();
-   await loadIssuedParkingInvoices();
-  }
+  await beforeRender;
+  if(serial!==reservationLoadSerial)return;
+  const snapshot=new Map(normalizeReservationRows(rows).map(row=>[row.id,row]));
+  for(const [id,row] of updates)snapshot.set(id,row);
+  reservations=[...snapshot.values()];
+  if(includeInvoices||document.getElementById('reservations')?.classList.contains('active'))renderReservations();
+  if(includeInvoices)await loadIssuedParkingInvoices();
  }finally{
   if(reservationUpdatesDuringLoad===updates)reservationUpdatesDuringLoad=null;
  }
 }
-async function refreshFinishedOutsideStay(id){
- const result=await reservationRowsQuery().eq('id',id).single();
+async function refreshAffectedStay(id,{sessions=false,availability=false}={}){
+ const [result]=await Promise.all([
+  reservationRowsQuery().eq('id',id).single(),
+  sessions?loadInside():null,
+  availability?refreshSharedStayAvailability().catch(error=>console.warn('No se pudieron actualizar las plazas libres',error)):null
+ ]);
  if(result.error)throw result.error;
  const [updated]=normalizeReservationRows([result.data]);
- reservationUpdatesDuringLoad?.set(id,updated);
- reservations=reservations.map(row=>row.id===id?updated:row);
+ applyReservationRow(updated);
  if(updated.finished_at||updated.vehicle_presence==='FUERA'){
   insideSessions=insideSessions.filter(session=>session.reservation_id!==id);
  }
@@ -519,6 +547,15 @@ async function refreshFinishedOutsideStay(id){
  if(currentStayTab==='inside')renderInside();
  if(currentStayTab==='reservations')renderReservations();
  if(currentStayTab==='dashboard')await loadDashboard();
+}
+async function refreshFinishedOutsideStay(id){
+ await refreshAffectedStay(id);
+}
+function queueStayRefresh(id,options){
+ void refreshAffectedStay(id,options).catch(error=>{
+  console.warn('No se pudo actualizar la estancia guardada',error);
+  void refreshAll().catch(refreshError=>console.warn('No se pudo actualizar el listado de estancias',refreshError));
+ });
 }
 const reservationDateInMadrid=new Intl.DateTimeFormat('es-ES',{timeZone:'Europe/Madrid',dateStyle:'short'});
 let reservationRenderedDay;
@@ -819,14 +856,14 @@ db.auth.onAuthStateChange((_event,session)=>{currentSession=session;if(session&&
 <script src="parking-layout.js?v=checkout-cages-20261019"></script>
 <script src="rates-planning.js?v=office-tariffs-2027-shift-one"></script>
 <script src="entry-ticket.js?v=amount-inset-20261120"></script>
-<script src="operations.js?v=vehicle-check-20261204"></script><script src="rotation-commerce.js?v=commerce-value-fast-scan-20261020"></script>
+<script src="operations.js?v=faster-stay-updates-20261211"></script><script src="rotation-commerce.js?v=commerce-value-fast-scan-20261020"></script>
 <script src="blacklist.js?v=20261015"></script>
 <script src="hotel-vouchers.js?v=reusable-controls-20261105"></script>
 <script src="bank-invoice-mail.js?v=subscriber-method-20261017"></script>
 
 <script src="authorized-plates.js?v=entry-warning-20261026"></script>
 <script src="hotel-payments.js?v=void-hotel-batches-20261130"></script>
-<script src="stay-completion.js?v=outside-refresh-20261210"></script>
+<script src="stay-completion.js?v=faster-stay-updates-20261211"></script>
 <script src="staff-users.js?v=access-20261017-users-20261016"></script>
 <script src="rotation-spots.js?v=shared-entry-reprint-20261126"></script>
 <script src="print-profiles.js?v=stay-list-full-a4-20261031"></script>
@@ -836,14 +873,14 @@ db.auth.onAuthStateChange((_event,session)=>{currentSession=session;if(session&&
 <script src="subscriber-deadlines.js?v=october-practice-20261020-20261019a"></script>
 <script src="billing-exports.js?v=rotation-adjustment-20261206"></script>
 <script src="admin-print-preview.js?v=faithful-pdf-20261204"></script><datalist id="subscriberSpotChoices"></datalist>
-<script src="stay-workflow.js?v=save-without-voucher-20261211"></script>
+<script src="stay-workflow.js?v=faster-stay-updates-20261211"></script>
 <script src="web-xxl-to-xl.js?v=20261205"></script>
 <script src="hotel-voucher-print-format.js?v=stay-list-report-20261124"></script>
 <script src="subscriber-plates.js?v=complete-20261026"></script>
-<script src="shared-availability.js?v=complete-20261026"></script>
-<script src="commerce-sales-and-unpaid-stays.js?v=all-invoices-email-20261125"></script>
+<script src="shared-availability.js?v=faster-stay-updates-20261211"></script>
+<script src="commerce-sales-and-unpaid-stays.js?v=faster-stay-updates-20261211"></script>
 <script src="rotation-to-stay.js?v=legacy-hotel-name-notes-20261105"></script>
-<script src="reservation-spots.js?v=assigned-reservation-space-20261204"></script>
+<script src="reservation-spots.js?v=faster-stay-updates-20261211"></script>
 <script src="rotation-scan-guard.js?v=explicit-checkout-20261028"></script>
 <script src="subscriber-management.js?v=scheduled-lists-20261029"></script>
 <script src="subscriber-invoice-download.js?v=invoice-without-stub-20261029"></script>
@@ -867,7 +904,7 @@ db.auth.onAuthStateChange((_event,session)=>{currentSession=session;if(session&&
  document.addEventListener('change',upperUserInput,true);
 })();
 </script>
-<script src="daily-cashbook.js?v=single-line-labels-20261104"></script><script src="free-zone-counters.js?v=20261121-occupancy-summary"></script><script src="stay-payment-documents.js?v=historical-search-20261202"></script><script src="invoice-email.js?v=persistent-mail-receipts-20261130"></script><script src="rotation-current-month.js?v=historical-search-20261202"></script><script src="subscriber-collection-login.js?v=login-user-suggestions-20261106"></script><script src="pending-stay-edit.js?v=fixed-checkout-20261211"></script><script src="stay-notes.js?v=visible-20261105"></script><script src="cashbook-card-filter.js?v=ticket-plate-20261110"></script></body></html>
+<script src="daily-cashbook.js?v=single-line-labels-20261104"></script><script src="free-zone-counters.js?v=20261121-occupancy-summary"></script><script src="stay-payment-documents.js?v=historical-search-20261202"></script><script src="invoice-email.js?v=persistent-mail-receipts-20261130"></script><script src="rotation-current-month.js?v=historical-search-20261202"></script><script src="subscriber-collection-login.js?v=login-user-suggestions-20261106"></script><script src="pending-stay-edit.js?v=faster-stay-updates-20261211"></script><script src="stay-notes.js?v=visible-20261105"></script><script src="cashbook-card-filter.js?v=ticket-plate-20261110"></script></body></html>
 
 
 

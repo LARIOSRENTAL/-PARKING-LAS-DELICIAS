@@ -18,7 +18,9 @@ checkOut=async function(sessionId,reservationId){
    return;
   }
   const r=reservationId?await db.rpc('record_parking_movement',{p_reservation_id:reservationId,p_direction:'OUT'}):await db.rpc('backoffice_check_out',{p_session_id:sessionId,p_actual_exit_at:new Date().toISOString()});
-  if(r.error)throw r.error;await refreshAll();
+  if(r.error)throw r.error;
+  if(reservationId)queueStayRefresh(reservationId,{sessions:true,availability:true});
+  else await loadInside();
  }catch(e){alert('No se pudo marcar la salida: '+e.message)}finally{if(button)button.disabled=false}
 };
 async function openStayExcessCheckout(plate){
