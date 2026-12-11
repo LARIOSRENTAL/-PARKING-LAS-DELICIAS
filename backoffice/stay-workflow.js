@@ -17,10 +17,8 @@ createManualReservation=async function(){
   msg.innerHTML='<div class="msg">'+esc(r.reference)+' · Pagada · Fin '+fmt(r.exit_at)+'</div>';
   for(const id of ['mName','mPhone','mEmail','mPlate','mModel','mNotes','mVoucherCodes'])opsEl(id).value='';
   opsEl('mPayment').value='cash';opsEl('mEntry').value=localInput(new Date());updateManualPaymentUI();
+  showCreatedStay(r);
   if(result.data.receipt){try{await printParkingThermal(buildSimplifiedTicket(result.data.receipt))}catch(e){alert('Estancia creada y cobrada. No se imprimió el ticket: '+e.message+'. Puedes reimprimirlo desde Reservas.')}}
-  await refreshAll();await loadParkingHotels();currentStayTab='reservations';
-  document.querySelectorAll('#staysNav button').forEach(x=>x.classList.toggle('active',x.dataset.tab==='reservations'));
-  document.querySelectorAll('.section').forEach(x=>x.classList.toggle('active',x.id==='reservations'));await loadReservations();
  }catch(e){msg.innerHTML='<div class="msg error">'+(saved?'La estancia ya está creada y pagada. Actualiza el listado; no repitas el cobro. ': '')+esc(e.message)+'</div>'}
  finally{manualStayCreateBusy=false;if(button)button.disabled=false}
 };
@@ -45,7 +43,7 @@ renderTotalStays=function(){
 };
 async function reprintActiveStay(id){const r=reservations.find(x=>x.id===id);if(!r)return;try{const changes=await db.from('parking_stay_changes').select('*').eq('reservation_id',id).order('created_at',{ascending:false}).limit(1);if(changes.error)throw changes.error;await printStayEditVoucher(r,changes.data?.[0]||null)}catch(e){alert('No se pudo reimprimir el bono: '+e.message)}}
 async function moveActiveStay(id){const r=reservations.find(x=>x.id===id);if(!r)return;const available=freeSpotsFor(r.vehicle_type_id);opsModal('Cambiar plaza · '+r.plate,'<div class="field"><label>Plaza disponible</label><select id="stayMoveSpot">'+available.map(s=>'<option value="'+s.id+'">'+esc(s.code)+'</option>').join('')+'</select></div>','<button class="btn green" id="stayMoveConfirm" onclick="confirmMoveActiveStay(\''+id+'\')">Guardar plaza</button>')}
-async function confirmMoveActiveStay(id){const b=opsEl('stayMoveConfirm');if(b.disabled)return;b.disabled=true;try{const r=await db.rpc('parking_move_active_stay',{p_reservation_id:id,p_spot_id:opsEl('stayMoveSpot').value});if(r.error)throw r.error;closeParkingOpsModal();await refreshAll();renderTotalStays()}catch(e){opsEl('parkingOpsMessage').textContent=e.message}finally{b.disabled=false}}
+async function confirmMoveActiveStay(id){const b=opsEl('stayMoveConfirm');if(b.disabled)return;b.disabled=true;try{const r=await db.rpc('parking_move_active_stay',{p_reservation_id:id,p_spot_id:opsEl('stayMoveSpot').value});if(r.error)throw r.error;closeParkingOpsModal();queueStayRefresh(id,{sessions:true,availability:true})}catch(e){opsEl('parkingOpsMessage').textContent=e.message}finally{b.disabled=false}}
 function stayEditInput(id,label,value,type='text',extra=''){return '<div class="field"><label for="'+id+'">'+label+'</label><input id="'+id+'" type="'+type+'" value="'+esc(value??'')+'" '+extra+'></div>'}
 modifyReservation=async function(id){
  const r=reservations.find(x=>x.id===id);if(!r)return;stayEditState={reservation:r,requestId:crypto.randomUUID(),busy:false,invoiceCustomer:null,quoteReady:false};
@@ -182,15 +180,16 @@ async function saveStayEdit(){
   saved=true;
   closeParkingOpsModal();
   if(!started||result.data.contact_only){
-   await refreshAll();
+   queueStayRefresh(state.reservation.id,{availability:true});
    return;
   }
+  queueStayRefresh(state.reservation.id,{sessions:true,availability:true});
+  if(data.payment_method.startsWith('hotel_voucher')&&extension)void loadParkingHotels().catch(error=>console.warn('No se pudieron actualizar los bonos hotel',error));
   const warnings=[];
   const deadline=(fn)=>Promise.race([Promise.resolve().then(fn),new Promise((_,reject)=>setTimeout(()=>reject(Error('Tiempo de espera de impresión agotado')),12000))]);
   if(result.data.receipt){
    try{await deadline(()=>printParkingThermal(buildSimplifiedTicket(result.data.receipt)))}catch(e){warnings.push('Ticket: '+e.message)}
   }
-  try{await refreshAll();renderTotalStays();await loadParkingHotels()}catch(e){warnings.push('Actualización de pantalla: '+e.message)}
   if(result.data.invoice){
    try{await showParkingInvoicePreview(result.data.invoice)}catch(e){warnings.push('Factura: '+e.message)}
   }
@@ -208,8 +207,8 @@ async function toggleTotalStayPresence(button,id){
  if(button.disabled)return;button.disabled=true;
  try{const r=reservations.find(x=>x.id===id);if(!r)throw Error('Estancia no encontrada.');
  if(r.vehicle_presence==='DENTRO'){const session=insideSessions.find(x=>x.reservation_id===id);await checkOut(session?.id||'',id)}
- else {if(!r.assigned_spot_id){await openTotalStayEntrySpot(id);return;}const result=await db.rpc('record_parking_movement',{p_reservation_id:id,p_direction:'IN'});if(result.error)throw result.error;await refreshAll()}
- renderTotalStays();
+ else {if(!r.assigned_spot_id){await openTotalStayEntrySpot(id);return;}const result=await db.rpc('record_parking_movement',{p_reservation_id:id,p_direction:'IN'});if(result.error)throw result.error;await refreshAffectedStay(id,{sessions:true,availability:true})}
+
  }catch(e){alert('No se pudo cambiar la situación: '+e.message)}finally{button.disabled=false}
 }
 
@@ -218,7 +217,7 @@ async function openTotalStayEntrySpot(id){
  if(!available.length)throw Error('No hay plazas libres compatibles para volver a dar entrada.');
  opsModal('Dar entrada · '+r.plate,'<div class="field"><label>Plaza libre</label><select id="totalStayEntrySpot">'+available.map(s=>'<option value="'+s.id+'">'+esc(s.code)+'</option>').join('')+'</select></div>','<button class="btn green" id="totalStayEntryConfirm" onclick="confirmTotalStayEntry(\''+id+'\')">Dar entrada</button>');
 }
-async function confirmTotalStayEntry(id){const b=opsEl('totalStayEntryConfirm');if(b.disabled)return;b.disabled=true;try{const r=await db.rpc('backoffice_check_in',{p_reservation_id:id,p_spot_id:opsEl('totalStayEntrySpot').value,p_actual_entry_at:new Date().toISOString()});if(r.error)throw r.error;closeParkingOpsModal();await refreshAll();renderTotalStays()}catch(e){opsEl('parkingOpsMessage').textContent=e.message}finally{b.disabled=false}}
+async function confirmTotalStayEntry(id){const b=opsEl('totalStayEntryConfirm');if(b.disabled)return;b.disabled=true;try{const r=await db.rpc('backoffice_check_in',{p_reservation_id:id,p_spot_id:opsEl('totalStayEntrySpot').value,p_actual_entry_at:new Date().toISOString()});if(r.error)throw r.error;closeParkingOpsModal();queueStayRefresh(id,{sessions:true,availability:true})}catch(e){opsEl('parkingOpsMessage').textContent=e.message}finally{b.disabled=false}}
 
 const totalStaySearchField=opsEl("totalStaySearch");if(totalStaySearchField){totalStaySearchField.placeholder="Matrícula, referencia o plaza…";const label=document.querySelector('label[for="totalStaySearch"]');if(label)label.textContent="Buscar por matrícula, referencia o plaza"}
 

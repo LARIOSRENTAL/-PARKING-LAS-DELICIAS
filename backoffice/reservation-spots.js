@@ -28,7 +28,7 @@ document.addEventListener('change',async event=>{
    alert('No se guardó la plaza: '+error.message);
    return;
   }
-  await loadReservations().catch(error=>console.error('No se pudo actualizar el listado tras guardar la plaza',error));
+  queueStayRefresh(id,{availability:true});
  }finally{
   field.disabled=false;
   buttons.forEach((button,index)=>button.disabled=states[index]);

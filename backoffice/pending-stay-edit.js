@@ -45,7 +45,7 @@ async function savePendingStayEdit(){
  if(data.plate.length<3||data.model.length<1){opsEl('parkingOpsMessage').textContent='Completa matrícula y marca/modelo.';return;}
  try{Object.assign(data,pendingStayPeriod())}catch(e){opsEl('parkingOpsMessage').textContent=e.message;return;}
  state.busy=true;const button=opsEl('pendingStaySave');button.disabled=true;button.textContent='Guardando…';
- try{const result=await db.rpc('parking_edit_pending_stay',{p_reservation_id:state.reservation.id,p_data:data});if(result.error)throw result.error;closeParkingOpsModal();await refreshAll();}
+ try{const result=await db.rpc('parking_edit_pending_stay',{p_reservation_id:state.reservation.id,p_data:data});if(result.error)throw result.error;closeParkingOpsModal();queueStayRefresh(state.reservation.id,{availability:true});}
  catch(e){if(opsEl('parkingOpsMessage'))opsEl('parkingOpsMessage').textContent='No se pudieron guardar los datos: '+e.message;}
  finally{state.busy=false;if(button.isConnected){button.disabled=!state.ready;button.textContent='Guardar estancia';}}
 }

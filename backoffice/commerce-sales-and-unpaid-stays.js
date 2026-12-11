@@ -32,7 +32,7 @@ createManualReservation=async function(){
  if(r.error)throw r.error;pendingStayCreateId=null;
  msg.textContent='Reserva '+r.data.reference+' creada, pendiente de cobro.';
  for(const id of ['mName','mPhone','mEmail','mPlate','mModel','mNotes'])opsEl(id).value='';
- await loadReservations();currentStayTab='reservations';document.querySelectorAll('#staysNav button').forEach(x=>x.classList.toggle('active',x.dataset.tab==='reservations'));document.querySelectorAll('.section').forEach(x=>x.classList.toggle('active',x.id==='reservations'));
+ showCreatedStay(r.data);
  }catch(e){msg.textContent=e.message}finally{manualStayCreateBusy=false;if(b)b.disabled=false}
 };
 const previousReservationTable=reservationTable;
@@ -91,9 +91,15 @@ async function confirmCombinedStayPayment(){
  const hotelName=opsEl('stayCollectHotelName').value.trim();if(method==='hotel_voucher_old'&&hotelName.length<2){opsEl('stayCollectHotelName').focus();throw Error('Escribe el nombre del hotel para los bonos antiguos.');}
  const result=await db.rpc('parking_pay_enter_stay_named_hotel_notes',{p_notes:opsEl('stayCollectNotes').value,p_hotel_name:method==='hotel_voucher_old'?hotelName:null,p_reservation_id:ctx.id,p_spot_id:ctx.spot,p_exit_at:ctx.end,p_method:method,p_amount_override:adjusted?manual:null,p_adjustment_reason:adjusted?reason:null,p_codes:codes,p_print_ticket:!method.startsWith('hotel_voucher')&&opsEl('stayCollectPrint').checked,p_invoice_customer:readStayCollectionInvoice()});
  if(result.error)throw result.error;saved=true;
- closeParkingOpsModal();await refreshAll();
+ closeParkingOpsModal();
+ const refreshed=refreshAffectedStay(ctx.id,{sessions:true,availability:true}).catch(error=>{
+  queueStayRefresh(ctx.id,{sessions:true,availability:true});
+  return {error};
+ });
  if(result.data.invoice)showParkingInvoicePreview(result.data.invoice);
  if(result.data.receipt)try{await printParkingThermal(buildSimplifiedTicket(result.data.receipt))}catch(e){alert('Entrada guardada; error al imprimir el ticket de cobro: '+e.message)}
+ const {error}=await refreshed||{};
+ if(error)throw Error('No se pudo actualizar la estancia para imprimir el bono. Usa «Reimprimir bono» cuando aparezca en Total estancias.');
  const res=reservations.find(x=>x.id===ctx.id);
  if(res)try{const ps=insideSessions.find(x=>x.reservation_id===ctx.id),sp=spots.find(x=>x.id===ctx.spot);await printEntryVoucher(null,res,sp?.code||'',ps?.actual_entry_at||new Date().toISOString(),null)}catch(e){alert('Entrada y cobro guardados; error al imprimir el bono: '+e.message)}
  }catch(e){if(saved)alert('Cobro y entrada guardados. No repitas el cobro. '+e.message);else opsEl('parkingOpsMessage').textContent=e.message}finally{button.disabled=false}
