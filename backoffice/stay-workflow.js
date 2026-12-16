@@ -44,24 +44,66 @@ renderTotalStays=function(){
 async function reprintActiveStay(id){const r=reservations.find(x=>x.id===id);if(!r)return;try{const changes=await db.from('parking_stay_changes').select('*').eq('reservation_id',id).order('created_at',{ascending:false}).limit(1);if(changes.error)throw changes.error;await printStayEditVoucher(r,changes.data?.[0]||null)}catch(e){alert('No se pudo reimprimir el bono: '+e.message)}}
 async function moveActiveStay(id){const r=reservations.find(x=>x.id===id);if(!r)return;const available=freeSpotsFor(r.vehicle_type_id);opsModal('Cambiar plaza · '+r.plate,'<div class="field"><label>Plaza disponible</label><select id="stayMoveSpot">'+available.map(s=>'<option value="'+s.id+'">'+esc(s.code)+'</option>').join('')+'</select></div>','<button class="btn green" id="stayMoveConfirm" onclick="confirmMoveActiveStay(\''+id+'\')">Guardar plaza</button>')}
 async function confirmMoveActiveStay(id){const b=opsEl('stayMoveConfirm');if(b.disabled)return;b.disabled=true;try{const r=await db.rpc('parking_move_active_stay',{p_reservation_id:id,p_spot_id:opsEl('stayMoveSpot').value});if(r.error)throw r.error;closeParkingOpsModal();queueStayRefresh(id,{sessions:true,availability:true})}catch(e){opsEl('parkingOpsMessage').textContent=e.message}finally{b.disabled=false}}
+// Date-picker values use the car park's time zone, not the device's.
+const stayEditMadridClock=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Madrid',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+function stayEditMadridInput(value){
+ const d=new Date(value);
+ if(!Number.isFinite(d.getTime()))return '';
+ const p=Object.fromEntries(stayEditMadridClock.formatToParts(d).map(x=>[x.type,x.value]));
+ return p.year+'-'+p.month+'-'+p.day+'T'+p.hour+':'+p.minute;
+}
+function stayEditMadridDate(value,field){
+ if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value))throw Error('Indica una fecha y hora de '+field+' válidas.');
+ const stamp=Date.parse(value+'Z');
+ if(!Number.isFinite(stamp)||new Date(stamp).toISOString().slice(0,16)!==value)throw Error('Indica una fecha y hora de '+field+' válidas.');
+ const choices=[1,2].map(offset=>new Date(stamp-offset*3600000)).filter(date=>stayEditMadridInput(date)===value);
+ if(choices.length!==1)throw Error('La hora de '+field+' no existe o se repite por el cambio de hora en Málaga. Elige otra hora.');
+ return choices[0];
+}
 function stayEditInput(id,label,value,type='text',extra=''){return '<div class="field"><label for="'+id+'">'+label+'</label><input id="'+id+'" type="'+type+'" value="'+esc(value??'')+'" '+extra+'></div>'}
 modifyReservation=async function(id){
- const r=reservations.find(x=>x.id===id);if(!r)return;stayEditState={reservation:r,requestId:crypto.randomUUID(),busy:false,invoiceCustomer:null,quoteReady:false};
+ const r=reservations.find(x=>x.id===id);if(!r)return;stayEditState={reservation:r,requestId:crypto.randomUUID(),busy:false,invoiceCustomer:null,quoteReady:false,explicitExit:false};
  const started=!!r.last_movement_at;
- opsModal('Modificar estancia · '+stayControlNumber(r),'<div class="stayEditFields"><div class="grid3"><div class="field"><label>Tipo vehículo</label><select id="stayEditType" onchange="quoteStayEdit()">'+vehicleTypes.map(t=>'<option value="'+t.id+'" '+(t.id===r.vehicle_type_id?'selected':'')+'>'+esc(t.name)+'</option>').join('')+'</select></div>'+stayEditInput('stayEditEntry','Entrada inicial',localInput(new Date(r.entry_at)),'datetime-local',(started?'disabled ':'')+'onchange="quoteStayEdit()"')+stayEditInput('stayEditDays','Días totales',r.duration_days,'number','min="1" max="24" onchange="quoteStayEdit()"')+'</div><div class="grid2">'+stayEditInput('stayEditPlate','Matrícula',r.plate)+stayEditInput('stayEditModel','Marca / modelo',r.vehicle_make_model)+'</div><div class="grid3">'+stayEditInput('stayEditName','Nombre',r.customer_name)+stayEditInput('stayEditPhone','Teléfono',r.customer_phone)+stayEditInput('stayEditEmail','Email',r.customer_email,'email')+'</div>'+stayEditInput('stayEditNotes','Notas',r.notes)+'<div class="grid3">'+stayEditInput('stayEditAmount','Precio total de la estancia',r.amount_eur,'number','min="0" step="0.01" oninput="updateStayEditSummary()"')+'<div class="field"><label>Forma de pago adicional</label><select id="stayEditPayment" onchange="stayEditPaymentChanged()"><option value="cash">Efectivo</option><option value="card">Tarjeta</option><option value="hotel_voucher">Bonos hotel</option><option value="hotel_voucher_old">Bonos hotel antiguos</option></select></div>'+stayEditInput('stayEditExit','Fin previsto',fmt(r.exit_at),'text','readonly')+'</div><div id="stayEditSummary" class="stayEditSummary" role="status"></div><div id="stayEditVouchers" class="hidden">'+hotelVoucherFields('editStay')+'</div><div id="stayEditOldVouchers" class="hidden"><div class="field"><label for="stayEditOldHotelName">Nombre del hotel / apartamentos · obligatorio</label><input id="stayEditOldHotelName" maxlength="120" value="'+esc(r.hotel_name||'')+'"></div><div class="field"><label for="stayEditOldCodes">Bonos antiguos de la ampliación · uno por día adicional</label><textarea id="stayEditOldCodes" rows="3" placeholder="Separa los números con comas o saltos de línea"></textarea></div></div><div id="stayEditDocuments"><label><input type="checkbox" id="stayEditPrint" style="width:auto"> Imprimir ticket del pago adicional</label> <button type="button" class="mini" id="stayEditInvoice" onclick="prepareStayEditInvoice()">Generar factura del pago adicional</button><div id="stayEditInvoiceStatus"></div></div></div>',(started?'<button class="btn light" type="button" onclick="reprintCurrentStayEdit()">Reimprimir bono</button>':'')+'<button class="btn green" id="stayEditSave" onclick="saveStayEdit()">Guardar cambios</button>');
+ opsModal('Modificar estancia · '+stayControlNumber(r),'<div class="stayEditFields"><div class="grid3"><div class="field"><label>Tipo vehículo</label><select id="stayEditType" onchange="quoteStayEdit()">'+vehicleTypes.map(t=>'<option value="'+t.id+'" '+(t.id===r.vehicle_type_id?'selected':'')+'>'+esc(t.name)+'</option>').join('')+'</select></div>'+stayEditInput('stayEditEntry','Entrada inicial',stayEditMadridInput(r.entry_at),'datetime-local',(started?'disabled ':'')+'onchange="quoteStayEdit()"')+stayEditInput('stayEditDays','Días totales',r.duration_days,'number','min="1" max="24" onchange="stayEditDaysChanged()"')+'</div><div class="grid2">'+stayEditInput('stayEditPlate','Matrícula',r.plate)+stayEditInput('stayEditModel','Marca / modelo',r.vehicle_make_model)+'</div><div class="grid3">'+stayEditInput('stayEditName','Nombre',r.customer_name)+stayEditInput('stayEditPhone','Teléfono',r.customer_phone)+stayEditInput('stayEditEmail','Email',r.customer_email,'email')+'</div>'+stayEditInput('stayEditNotes','Notas',r.notes)+'<div class="grid3">'+stayEditInput('stayEditAmount','Precio total de la estancia',r.amount_eur,'number','min="0" step="0.01" oninput="updateStayEditSummary()"')+'<div class="field"><label>Forma de pago adicional</label><select id="stayEditPayment" onchange="stayEditPaymentChanged()"><option value="cash">Efectivo</option><option value="card">Tarjeta</option><option value="hotel_voucher">Bonos hotel</option><option value="hotel_voucher_old">Bonos hotel antiguos</option></select></div>'+stayEditInput('stayEditExit','Salida prevista',stayEditMadridInput(r.exit_at),'datetime-local','onchange="stayEditExitChanged()"')+'</div><div id="stayEditSummary" class="stayEditSummary" role="status"></div><div id="stayEditVouchers" class="hidden">'+hotelVoucherFields('editStay')+'</div><div id="stayEditOldVouchers" class="hidden"><div class="field"><label for="stayEditOldHotelName">Nombre del hotel / apartamentos · obligatorio</label><input id="stayEditOldHotelName" maxlength="120" value="'+esc(r.hotel_name||'')+'"></div><div class="field"><label for="stayEditOldCodes">Bonos antiguos de la ampliación · uno por día adicional</label><textarea id="stayEditOldCodes" rows="3" placeholder="Separa los números con comas o saltos de línea"></textarea></div></div><div id="stayEditDocuments"><label><input type="checkbox" id="stayEditPrint" style="width:auto"> Imprimir ticket del pago adicional</label> <button type="button" class="mini" id="stayEditInvoice" onclick="prepareStayEditInvoice()">Generar factura del pago adicional</button><div id="stayEditInvoiceStatus"></div></div></div>',(started?'<button class="btn light" type="button" onclick="reprintCurrentStayEdit()">Reimprimir bono</button>':'')+'<button class="btn green" id="stayEditSave" onclick="saveStayEdit()">Guardar cambios</button>');
  opsEl('stayEditPayment').value=r.payment_method?.startsWith('hotel_voucher')?r.payment_method:'cash';
  opsEl('stayEditInvoice').classList.toggle('hidden',!['admin','manager','employee'].includes(currentProfile?.role));
  stayEditPaymentChanged();
  if(r.payment_status==='paid'){const privileged=['admin','manager'].includes(currentProfile?.role);opsEl('stayEditDays').min=String(r.duration_days);if(privileged&&!r.payment_method?.startsWith('hotel_voucher')){const b=document.createElement('button');b.type='button';b.className='btn light';b.textContent='Reducir estancia / registrar devolución';b.onclick=()=>openStayRefund(r);opsEl('stayEditSave').before(b);}}
 };
+function stayEditExitChanged(){
+ if(!stayEditState)return;
+ stayEditState.explicitExit=true;
+ return quoteStayEdit();
+}
+function stayEditDaysChanged(){
+ if(!stayEditState)return;
+ stayEditState.explicitExit=false;
+ return quoteStayEdit();
+}
 function stayEditPeriod(r){
  const input=opsEl('stayEditEntry').value;
- const fixed=!r.last_movement_at&&input!==localInput(new Date(r.entry_at));
- const entry=fixed?new Date(input).toISOString():r.entry_at;
+ const fixed=!r.last_movement_at&&input!==stayEditMadridInput(r.entry_at);
+ const entryAt=fixed?stayEditMadridDate(input,'entrada'):new Date(r.entry_at);
+ if(!Number.isFinite(entryAt.getTime()))throw Error('Introduce una fecha y hora de entrada válidas.');
+ const entry=fixed?entryAt.toISOString():r.entry_at;
  const originalDays=Number(r.duration_days);
- const duration=Math.ceil((Date.parse(r.exit_at)-Date.parse(entry))/86400000);
+ if(stayEditState.explicitExit){
+  const value=opsEl('stayEditExit').value;
+  const previousExit=new Date(r.exit_at);
+  const requested=value===stayEditMadridInput(previousExit)?previousExit:stayEditMadridDate(value,'salida');
+  if(!Number.isFinite(requested.getTime()))throw Error('Introduce una fecha y hora de salida válidas.');
+  if(requested.getTime()<=entryAt.getTime())throw Error('La salida debe ser posterior a la entrada.');
+  if(requested.getTime()===previousExit.getTime()){
+   const days=fixed?Math.max(originalDays,Math.ceil((requested.getTime()-entryAt.getTime())/86400000)):originalDays;
+   return {entry_at:entry,days,exit:r.exit_at,keep_exit_at:fixed};
+  }
+  const exit=requested.toISOString(),days=Math.ceil((requested.getTime()-entryAt.getTime())/86400000);
+  return {entry_at:entry,days,exit,keep_exit_at:false,requested_exit_at:exit};
+ }
+ const duration=Math.ceil((Date.parse(r.exit_at)-entryAt.getTime())/86400000);
  if(fixed&&duration<1)throw Error('La entrada debe ser anterior a la salida prevista.');
  const days=fixed?Math.max(originalDays,duration):Number(opsEl('stayEditDays').value);
+ if(!Number.isInteger(days)||days<1||days>24)throw Error('Introduce entre 1 y 24 días.');
  const exit=fixed||days===originalDays?r.exit_at:new Date(Date.parse(r.exit_at)+(days-originalDays)*86400000).toISOString();
  return {entry_at:entry,days,exit,keep_exit_at:fixed};
 }
@@ -69,10 +111,11 @@ async function quoteStayEdit(){
  const state=stayEditState;if(!state)return;const serial=++stayEditPriceSerial;state.quoteReady=false;opsEl('stayEditSave').disabled=true;
  const r=state.reservation,type=opsEl('stayEditType').value,voucher=opsEl('stayEditPayment').value.startsWith('hotel_voucher');
  const daysInput=opsEl('stayEditDays');
- daysInput.disabled=!r.last_movement_at&&opsEl('stayEditEntry').value!==localInput(new Date(r.entry_at));
- if(!daysInput.disabled&&state.period?.keep_exit_at)daysInput.value=r.duration_days;
+ daysInput.disabled=!r.last_movement_at&&opsEl('stayEditEntry').value!==stayEditMadridInput(r.entry_at);
+ if(!state.explicitExit&&!daysInput.disabled&&state.period?.keep_exit_at)daysInput.value=r.duration_days;
  try{
-  const period=stayEditPeriod(r),{days,entry_at:entry,keep_exit_at:fixed}=period;
+  const period=stayEditPeriod(r),{days,entry_at:entry,keep_exit_at:fixed,requested_exit_at:requestedExit}=period;
+  if(requestedExit&&r.payment_status==='paid'&&Date.parse(requestedExit)<Date.parse(r.exit_at)&&!['admin','manager'].includes(currentProfile?.role))throw Error('Solo gerente o administrador puede adelantar la salida de una estancia pagada.');
   if(r.payment_status==='paid'&&days<Number(r.duration_days))throw Error('Para reducir una estancia pagada utiliza la opción de devolución del gerente o administrador.');
   if(!Number.isInteger(days)||days<1||days>24)throw Error('Introduce entre 1 y 24 días.');
   const extraDays=days-Number(r.duration_days);
@@ -90,10 +133,10 @@ async function quoteStayEdit(){
    amount=r.source!=='web'&&extraDays>0?amount+Number(quote.data):Math.max(amount,Number(quote.data));
   }
   state.period=period;
-  if(fixed)daysInput.value=days;
+  if(fixed||state.explicitExit)daysInput.value=days;
   opsEl('stayEditAmount').value=amount.toFixed(2);
-  opsEl('stayEditAmount').readOnly=voucher||fixed||r.source==='web';
-  opsEl('stayEditExit').value=fmt(period.exit);
+  opsEl('stayEditAmount').readOnly=voucher||fixed||r.source==='web'||!!(requestedExit&&extraDays===0&&type===r.vehicle_type_id);
+  opsEl('stayEditExit').value=stayEditMadridInput(period.exit);
   state.quoteReady=true;opsEl('stayEditSave').disabled=false;updateStayEditSummary();
  }catch(e){if(serial===stayEditPriceSerial){opsEl('stayEditSummary').textContent=e.message;state.quoteReady=false}}
 }
@@ -105,7 +148,7 @@ function updateStayEditSummary(){
  const voucher=method.startsWith('hotel_voucher'),added=Number(opsEl('stayEditDays').value)-Number(r.duration_days);
  const summary=opsEl('stayEditSummary'),print=opsEl('stayEditPrint');
  summary.textContent=voucher?Math.max(0,added)+' bono(s) para los días adicionales. Sin nuevo cobro en caja.':'Pagado anteriormente: '+money(r.amount_eur)+' · Diferencia a cobrar: '+money(Math.max(0,diff));
- if(stayEditState.period?.keep_exit_at&&added>0&&!voucher)summary.textContent+=' · '+added+(added===1?' día pendiente de pago':' días pendientes de pago');
+ if((stayEditState.period?.keep_exit_at||stayEditState.period?.requested_exit_at)&&added>0&&!voucher)summary.textContent+=' · '+added+(added===1?' día pendiente de pago':' días pendientes de pago');
  if(!r.last_movement_at){
   print.disabled=true;
   print.checked=false;
@@ -124,7 +167,7 @@ function readStayEditValues(){const r=stayEditState.reservation;return{plate:ops
 async function modifyStayEditRestore(state,values){
  await modifyReservation(state.reservation.id);stayEditState.requestId=state.requestId;stayEditState.invoiceCustomer=state.invoiceCustomer;
  for(const [key,id] of Object.entries({plate:'stayEditPlate',model:'stayEditModel',vehicle_type_id:'stayEditType',days:'stayEditDays',amount_eur:'stayEditAmount',payment_method:'stayEditPayment',name:'stayEditName',phone:'stayEditPhone',email:'stayEditEmail',notes:'stayEditNotes',hotel_name:'stayEditOldHotelName'}))opsEl(id).value=values[key]??'';
- opsEl('stayEditEntry').value=localInput(new Date(values.entry_at));const voucher=values.payment_method.startsWith('hotel_voucher');
+ opsEl('stayEditEntry').value=stayEditMadridInput(values.entry_at);opsEl('stayEditExit').value=stayEditMadridInput(values.exit);stayEditState.explicitExit=!!values.requested_exit_at;const voucher=values.payment_method.startsWith('hotel_voucher');
  opsEl('stayEditVouchers').classList.toggle('hidden',values.payment_method!=='hotel_voucher');opsEl('stayEditOldVouchers').classList.toggle('hidden',values.payment_method!=='hotel_voucher_old');opsEl('stayEditOldHotelName').required=values.payment_method==='hotel_voucher_old';opsEl('stayEditDocuments').classList.toggle('hidden',voucher);opsEl('stayEditAmount').readOnly=voucher;opsEl('stayEditType').disabled=voucher;
  opsEl(values.payment_method==='hotel_voucher_old'?'stayEditOldCodes':'editStayVoucherCodes').value=values.codes||'';
  opsEl('stayEditPrint').checked=values.print_ticket;opsEl('stayEditInvoiceStatus').textContent=state.invoiceCustomer?'Factura preparada: '+state.invoiceCustomer.name:'';await quoteStayEdit();opsEl('stayEditAmount').value=values.amount_eur;updateStayEditSummary();
@@ -163,6 +206,7 @@ async function saveStayEdit(){
  let saved=false;
  try{
   const data=readStayEditValues();
+  if(!state.period||data.entry_at!==state.period.entry_at||data.exit!==state.period.exit||data.days!==state.period.days||data.requested_exit_at!==state.period.requested_exit_at)throw Error('Revisa las fechas: el cálculo de la estancia ha cambiado.');
   const extension=data.days>Number(state.reservation.duration_days);
   const production=typeof parkingProductionDateReached==='function'&&parkingProductionDateReached();
   if(!started||(!production&&extension))data.print_ticket=false;
@@ -175,7 +219,7 @@ async function saveStayEdit(){
   else data.codes=[];
   data.expected_updated_at=state.reservation.updated_at;
   data.invoice_customer=started?state.invoiceCustomer:null;
-  const result=await db.rpc('parking_save_stay_changes',{p_request_id:state.requestId,p_reservation_id:state.reservation.id,p_data:data});
+  const result=await db.rpc(data.requested_exit_at?'parking_save_stay_changes_with_exit':'parking_save_stay_changes',{p_request_id:state.requestId,p_reservation_id:state.reservation.id,p_data:data});
   if(result.error)throw result.error;
   saved=true;
   closeParkingOpsModal();
@@ -199,7 +243,7 @@ async function saveStayEdit(){
   else opsEl('parkingOpsMessage').textContent=e.message;
  }finally{
   state.busy=false;
-  button.disabled=false;
+  button.disabled=!state.quoteReady;
  }
 }
 
