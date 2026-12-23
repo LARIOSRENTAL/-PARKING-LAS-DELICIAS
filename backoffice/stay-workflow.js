@@ -196,6 +196,23 @@ async function reprintCurrentStayEdit(){
   await printStayEditVoucher(stayEditState.reservation,r.data?.[0]||null);
  }catch(e){alert('No se pudo reimprimir el bono: '+e.message)}
 }
+// Only offer a new customer confirmation after a successful material amendment.
+async function offerUpdatedWebStayConfirmation(before){
+ if(before.source!=='web'||before.payment_status!=='paid'||before.last_movement_at)return;
+ try{
+  const fresh=await db.from('reservations').select('id,reference,entry_at,exit_at,duration_days,vehicle_type_id,amount_eur,customer_email,payment_status,status,source,web_voucher_customer_message_id,updated_at').eq('id',before.id).maybeSingle();
+  if(fresh.error)throw fresh.error;
+  const after=fresh.data;
+  if(!after||after.status!=='confirmed'||after.source!=='web'||after.payment_status!=='paid'||!after.web_voucher_customer_message_id||!after.customer_email)return;
+  const changed=Date.parse(before.entry_at)!==Date.parse(after.entry_at)||Date.parse(before.exit_at)!==Date.parse(after.exit_at)||String(before.vehicle_type_id)!==String(after.vehicle_type_id)||Number(before.amount_eur)!==Number(after.amount_eur);
+  if(!changed)return;
+  if(!confirm('Reserva '+after.reference+' actualizada. ¿Enviar ahora la confirmación con los nuevos datos al cliente?'))return;
+  const sent=await db.functions.invoke('staff-reservation-confirmation',{body:{reservation_id:after.id,expected_updated_at:after.updated_at}});
+  if(sent.error||!sent.data?.ok)throw sent.error||Error(sent.data?.error||'No se confirmó el envío.');
+  alert('Cambios guardados y confirmación actualizada enviada al cliente.');
+ }catch(e){alert('Cambios guardados. No se pudo confirmar el envío de la confirmación actualizada: '+e.message);}
+}
+
 async function saveStayEdit(){
  const state=stayEditState;
  if(!state||state.busy||state.paymentDocumentBusy||!state.quoteReady)return;
@@ -226,6 +243,7 @@ async function saveStayEdit(){
   closeParkingOpsModal();
   if(!started||result.data.contact_only){
    queueStayRefresh(state.reservation.id,{availability:true});
+   if(!started)await offerUpdatedWebStayConfirmation(state.reservation);
    return;
   }
   queueStayRefresh(state.reservation.id,{sessions:true,availability:true});
